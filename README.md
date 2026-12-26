@@ -14,12 +14,14 @@ __Notations__
 
 | Model | Organization | Status |
 |-------|-------------|---------|
+| [Multi-head attention](./simple-transformer) | Google | ✅ |
 | [GPT-2](./gpt2) | OpenAI | ✅ |
-| [LLaMA2 / LLaMA3](./llama) | Meta | ✅ |
+| [LLaMA2](./llama/llama2) | Meta | ✅ |
+| [LLaMA3](./llama/llama3) | Meta | notes only |
 | ViT | Google | ❌ |
 | BERT | Google | ❌ |
 | T5 | Google | ❌ |
-| Mistral-7B-v0.1 | Mistral AI | ⏳ |
+| [Mistral-7B-v0.1](./mistral-7b-v0.1) | Mistral AI | ⏳ |
 | Mistral-7B-v0.2 | Mistral AI | ❌ |
 | DeepSeek-V2 | DeepSeek | ❌ |
 | DeepSeek-v3 | DeepSeek | ❌ |
