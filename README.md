@@ -2,8 +2,6 @@
 
 My attempt at trying to implement as many transformer architectures as I can until I reach a level of profound understanding of everything.
 
-## Model Implementations
-
 Following is just the list of models that came to my mind. I have no particular order in which I'm going to implement them. I might end up doing something completely different as well. Just sailing with the flow.
 
 | Model | Organization | Status |
