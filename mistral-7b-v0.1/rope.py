@@ -5,29 +5,28 @@ import torch.nn as nn
 
 
 class RoPE(nn.Module):
+    """
+    Rotary position embedding, which rotates pairs of features by an angle that grows with the
+    token position.
+
+    Args:
+        d_model (int): Dimension of the features RoPE is applied to (e.g., head_dim). Must be even.
+        max_seq_len (int): Number of positions to precompute.
+        base (float): Base of the rotation frequencies.
+
+    Example:
+        ```python
+        >>> apply_rope = RoPE(d_model=128, max_seq_len=32768)
+        >>> apply_rope(x_input, offset=10)  # x_input starts at position 10
+        ```
+    """
+
     def __init__(
         self,
         d_model: int,
         max_seq_len: int,
         base: float = 10000.0,
     ):
-        """
-        Initializes the RoPE module.
-
-        Args:
-            d_model (int): Dimension of the features RoPE is applied to (e.g., head_dim). Must be even.
-            max_seq_len (int): Maximum sequence length for precomputation.
-            base (float): The base used in the positional encoding calculation.
-
-        After initialization, we can also add the argument `offset` to the initialized module like this:
-
-        ```python
-        >> apply_rope = RoPE(d_model=4096, max_seq_len=32768)
-        >> apply_rope(x_input, offset=10)
-        ```
-
-
-        """
         super().__init__()
         if d_model % 2 != 0:
             raise ValueError(f"Feature dimension {d_model} must be even for RoPE.")
@@ -35,9 +34,8 @@ class RoPE(nn.Module):
         self.max_seq_len = max_seq_len
         self.base = base
 
-        # precomputing frequencies and cache them.
-        # these will have shape (max_seq_len, d_model / 2)
-        # initializing on CPU, will be moved to appropriate device in forward pass if needed.
+        # both (max_seq_len, d_model / 2). starting on the CPU, since forward moves them to the
+        # device of its input
         self.cos_cached, self.sin_cached = self._build_cache(
             d_model, max_seq_len, base, device=torch.device("cpu")
         )
@@ -53,7 +51,7 @@ class RoPE(nn.Module):
             d_model (int): Dimension of the features.
             max_seq_len (int): Maximum sequence length.
             base (float): The base for positional encoding.
-            device: The torch device to create tensors on.
+            device (torch.device): The device to create the tensors on.
 
         Returns:
             Tuple[torch.Tensor, torch.Tensor]: Tensors containing precomputed cos and sin values
@@ -100,29 +98,24 @@ class RoPE(nn.Module):
 
         seq_len = x.shape[1]
 
-        # ensuring positions are in bounds
         if offset < 0 or offset + seq_len > self.max_seq_len:
             raise ValueError(
                 f"Positions {offset}:{offset+seq_len} out of bounds for max_seq_len {self.max_seq_len}"
             )
 
-        # moving cache to correct device if needed
         if self.cos_cached.device != x.device:
             self.cos_cached = self.cos_cached.to(x.device)
             self.sin_cached = self.sin_cached.to(x.device)
 
-        # getting relevant position encodings
         cos = self.cos_cached[offset: offset + seq_len]  # (seq_len, d_half)
         sin = self.sin_cached[offset: offset + seq_len]  # (seq_len, d_half)
 
-        # creating appropriate view for broadcasting
-        # for x with shape [batch, seq_len, ...], we need [1, seq_len, 1, ..., d_half]
+        # adding size-1 dims, so that all batch items and heads get the same rotation
         view_shape = [1, seq_len] + [1] * (x.ndim - 3) + [-1]
         cos = cos.view(*view_shape)  # (1, seq_len, 1, ..., d_half)
         sin = sin.view(*view_shape)  # (1, seq_len, 1, ..., d_half)
 
-        # applying rotation directly to even and odd indices
-        # this avoids the need for rotate_half and repeat_interleave (like in my llama implementation)
+        # each pair (2i, 2i + 1) is a 2D point, rotated by the angle of its position
         x_out = torch.empty_like(x)
         x_out[..., ::2] = x[..., ::2] * cos - x[..., 1::2] * sin
         x_out[..., 1::2] = x[..., 1::2] * cos + x[..., ::2] * sin

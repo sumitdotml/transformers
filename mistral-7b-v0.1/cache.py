@@ -6,14 +6,14 @@ import torch.nn as nn
 
 class RollingBufferCache(nn.Module):
     """
-    Implements a rolling buffer cache for keys and values, specifically designed
-    for sliding window attention mechanisms.
+    Rolling buffer that keeps the keys and values of the last `buffer_size` tokens.
 
-    This cache stores a fixed-size window of the most recent key/value pairs.
-    When new keys/values are added and the buffer is full, the oldest entries
-    are overwritten, creating a "rolling" effect. It is suitable for scenarios
-    like autoregressive decoding where only a limited history of keys and values
-    is needed for attention computation.
+    The token at position p goes into slot p % buffer_size. Once the buffer is full, each new
+    token overwrites the oldest one, which no later token can attend to anymore.
+
+    Args:
+        buffer_size (int): Number of tokens to keep. This is the sliding window size.
+        kv_dim (int): Dimension of the key and value vectors per head (head_dim).
     """
 
     def __init__(
@@ -21,25 +21,13 @@ class RollingBufferCache(nn.Module):
         buffer_size: int,
         kv_dim: int,
     ):
-        """
-        Initializes the RollingBufferCache.
-
-        Args:
-            buffer_size: The maximum number of key/value tokens to store in the cache.
-                         This should typically match the sliding window size of the
-                         attention mechanism.
-            kv_dim: The dimension of individual key and value vectors per head
-                    (often referred to as head_dim).
-        """
         super().__init__()
         self.buffer_size = buffer_size
-        self.kv_dim = kv_dim  # Dimension of K/V vectors per head
+        self.kv_dim = kv_dim
 
-        # Cache for keys, e.g., shape [batch, num_kv_heads, buffer_size, head_dim].
-        # Not saved in state_dict.
+        # both [batch, num_kv_heads, buffer_size, head_dim] once filled. leaving them out of the
+        # state_dict, because they belong to one text and not to the model
         self.register_buffer("k_cache", None, persistent=False)
-        # Cache for values, e.g., shape [batch, num_kv_heads, buffer_size, head_dim].
-        # Not saved in state_dict.
         self.register_buffer("v_cache", None, persistent=False)
 
     def _ensure_cache_initialized(
@@ -50,7 +38,7 @@ class RollingBufferCache(nn.Module):
         dtype: torch.dtype,
         device: torch.device,
     ):
-        """Initialize cache tensors if not already created or if batch size has changed"""
+        """Creates empty cache tensors if there are none yet or if the batch size changed."""
         if self.k_cache is None or self.k_cache.size(0) != batch:
             self.k_cache = torch.zeros(
                 (batch, num_heads, self.buffer_size, head_dim),
@@ -70,22 +58,24 @@ class RollingBufferCache(nn.Module):
         current_seq_len: int,
     ) -> Tuple[torch.Tensor, torch.Tensor]:
         """
-        Put the cached tokens that the new tokens can still attend to in front of the new tokens.
+        Puts the cached tokens that the new tokens can still attend to in front of the new ones.
 
         Args:
-            k: New key tensors [batch, num_kv_heads, seq_len, head_dim]
-            v: New value tensors [batch, num_kv_heads, seq_len, head_dim]
-            current_seq_len: Current position in the sequence (offset + seq_len)
+            k (torch.Tensor): New keys [batch, num_kv_heads, seq_len, head_dim]
+            v (torch.Tensor): New values [batch, num_kv_heads, seq_len, head_dim]
+            current_seq_len (int): Number of tokens so far, new ones included
+                (offset + seq_len).
 
         Returns:
-            Tuple of keys and values [batch, num_kv_heads, past_len + seq_len, head_dim],
-            where past_len is at most buffer_size - 1
+            Tuple[torch.Tensor, torch.Tensor]: Keys and values, each
+                [batch, num_kv_heads, past_len + seq_len, head_dim], where past_len is at most
+                buffer_size - 1.
         """
         batch, num_heads, seq_len, head_dim = k.shape
         self._ensure_cache_initialized(
             batch, num_heads, head_dim, k.dtype, k.device)
 
-        # The first new token attends to itself and at most (buffer_size - 1) tokens before it
+        # taking at most buffer_size - 1 past tokens, because the first new token also sees itself
         start_pos = current_seq_len - seq_len
         past_len = min(start_pos, self.buffer_size - 1)
         past_positions = torch.arange(
@@ -103,30 +93,29 @@ class RollingBufferCache(nn.Module):
         current_seq_len: int,
     ) -> Tuple[torch.Tensor, torch.Tensor]:
         """
-        Update the cache with new keys and values, and return the appropriate sliding window.
+        Writes the new keys and values into the cache and returns what the cache now holds.
 
         Args:
-            k: New key tensors [batch, num_kv_heads, seq_len, head_dim]
-            v: New value tensors [batch, num_kv_heads, seq_len, head_dim]
-            current_seq_len: Current position in the sequence (offset + seq_len)
+            k (torch.Tensor): New keys [batch, num_kv_heads, seq_len, head_dim]
+            v (torch.Tensor): New values [batch, num_kv_heads, seq_len, head_dim]
+            current_seq_len (int): Number of tokens so far, new ones included
+                (offset + seq_len).
 
         Returns:
-            Tuple of windowed keys and values for attention
+            Tuple[torch.Tensor, torch.Tensor]: Keys and values of the last tokens, oldest
+                first, each [batch, num_kv_heads, window_size, head_dim], where window_size is
+                at most buffer_size.
         """
         # keeping only the last buffer_size tokens, so that a long chunk writes each slot once
         k = k[:, :, -self.buffer_size:]
         v = v[:, :, -self.buffer_size:]
         batch, num_heads, seq_len, head_dim = k.shape
 
-        # Initializing the cache if needed
         self._ensure_cache_initialized(
             batch, num_heads, head_dim, k.dtype, k.device)
 
-        # Calculating the indices for the circular buffer update
-        # The positions being written are [current_seq_len - seq_len, ..., current_seq_len - 1]
         start_idx = (current_seq_len - seq_len) % self.buffer_size
 
-        # Creating the indices for the new tokens
         indices = torch.arange(seq_len, device=k.device)
         cache_indices = (start_idx + indices) % self.buffer_size
 
@@ -134,26 +123,12 @@ class RollingBufferCache(nn.Module):
         self.k_cache = self.k_cache.index_copy(2, cache_indices, k)
         self.v_cache = self.v_cache.index_copy(2, cache_indices, v)
 
-        # Determining the sliding window size
-        # Min of current sequence length and buffer size
+        # reading in the order of the token positions, since slot 0 is not always the oldest
         window_size = min(current_seq_len, self.buffer_size)
-
-        if window_size > 0:
-            # Calculating the absolute positions of tokens in the sliding window
-            # These are the last 'window_size' tokens: [current_seq_len - window_size, ..., current_seq_len - 1]
-            start_pos = current_seq_len - window_size
-            window_positions = torch.arange(
-                start_pos, current_seq_len, device=k.device)
-
-            # Mapping the absolute positions to the physical indices in the circular buffer
-            physical_indices = window_positions % self.buffer_size
-
-            # Extracting the window from the cache
-            k_window = self.k_cache[:, :, physical_indices]
-            v_window = self.v_cache[:, :, physical_indices]
-        else:
-            # Handling the edge case of the empty window
-            k_window = self.k_cache.new_zeros((batch, num_heads, 0, head_dim))
-            v_window = self.v_cache.new_zeros((batch, num_heads, 0, head_dim))
+        window_positions = torch.arange(
+            current_seq_len - window_size, current_seq_len, device=k.device)
+        physical_indices = window_positions % self.buffer_size
+        k_window = self.k_cache[:, :, physical_indices]
+        v_window = self.v_cache[:, :, physical_indices]
 
         return k_window, v_window
