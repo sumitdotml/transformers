@@ -510,9 +510,6 @@ class Llama2(nn.Module):
             in_features=hidden_dim, out_features=vocab_size, bias=False
         )
 
-        # Weight tying
-        self.lm_head.weight = self.embedding.weight
-
         # Max seq length storing if required
         self.max_seq_len = max_seq_len
 

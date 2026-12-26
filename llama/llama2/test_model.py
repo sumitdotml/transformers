@@ -92,3 +92,10 @@ def test_cached_chunk_matches_full_pass():
     logits, _ = model(input_ids[:, 3:], offset=3, past_key_values=cache)
 
     assert torch.allclose(logits, full_logits[:, 3:], atol=1e-5)
+
+
+def test_output_head_has_its_own_weights():
+    """LLaMA2 does not share weights between the embedding and the output head."""
+    model = tiny_llama()
+
+    assert model.lm_head.weight is not model.embedding.weight
