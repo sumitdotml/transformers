@@ -10,4 +10,4 @@ Following is just the list of models that came to my mind. I have no particular 
 | [GPT-2](./gpt2) | OpenAI | Completed |
 | [LLaMA2](./llama/llama2) | Meta | Completed |
 | [LLaMA3](./llama/llama3) | Meta | Notes only |
-| [Mistral-7B-v0.1](./mistral-7b-v0.1) | Mistral AI | In progress |
+| [Mistral-7B-v0.1](./mistral-7b-v0.1) | Mistral AI | Completed |
