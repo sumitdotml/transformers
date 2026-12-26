@@ -118,6 +118,10 @@ class GroupedQueryAttention(nn.Module):
         # that other one can belong to a different text
         if past_key_value is not None:
             self.kv_cache.k_cache, self.kv_cache.v_cache = past_key_value
+        elif offset == 0:
+            # dropping the last text's cache. in training it still points to the last step's
+            # gradient graph, which is already freed
+            self.kv_cache.k_cache, self.kv_cache.v_cache = None, None
 
         current_total_len = offset + seq_len
 

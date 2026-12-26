@@ -114,3 +114,13 @@ def test_one_saved_cache_can_be_continued_twice():
     second, _ = model(answer, offset=5, past_key_values=prompt_cache)
 
     assert torch.equal(first, second)
+
+
+def test_second_training_step_does_not_reach_into_the_first():
+    """A new text starts with an empty cache, so its gradients stop at its own tokens."""
+    model = tiny_mistral()
+    input_ids = torch.tensor([[1, 2, 3, 4, 5, 6]])
+
+    for _ in range(2):
+        logits, _ = model(input_ids)
+        logits.sum().backward()
