@@ -10,16 +10,7 @@ Following is just the list of models that came to my mind. I have no particular 
 | [GPT-2](./gpt2) | OpenAI | Completed |
 | [LLaMA2](./llama/llama2) | Meta | Completed |
 | [LLaMA3](./llama/llama3) | Meta | Notes only |
-| ViT | Google | Not started |
-| BERT | Google | Not started |
-| T5 | Google | Not started |
 | [Mistral-7B-v0.1](./mistral-7b-v0.1) | Mistral AI | In progress |
-| Mistral-7B-v0.2 | Mistral AI | Not started |
-| DeepSeek-V2 | DeepSeek | Not started |
-| DeepSeek-v3 | DeepSeek | Not started |
-| Gemma-2 | Google | Not started |
-| Gemma-3 | Google | Not started |
-| [Command-A](https://cohere.com/research/papers/command-a-technical-report.pdf) | Cohere | Not started |
 
 I use [uv](https://docs.astral.sh/uv/) with Python 3.14. I run the scripts from inside each model's folder.
 
