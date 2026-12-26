@@ -2,11 +2,6 @@ import torch
 import torch.nn as nn
 from typing import Optional
 
-# first I'll assume that I already have an encoded embedding
-
-torch.manual_seed(1793)
-encoded_embedding = torch.randn(1, 6, 512)  # [batch, seq_len, d_model]
-
 
 def create_padding_mask(input_ids: torch.Tensor, padding_idx: int = 0) -> torch.Tensor:
     """
@@ -122,6 +117,7 @@ class MultiHeadAttention(nn.Module):
 
 # --- Demonstration of Integration (Simulating usage in a larger model) ---
 def run_transformer_step_simulation():
+    torch.manual_seed(1793)
     print("--- Simulating a step in a Transformer ---")
 
     # --- 1. Data Preparation (Typical in DataLoader/Batching) ---
