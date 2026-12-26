@@ -40,6 +40,18 @@ config = {
 
 
 class MultiHeadAttention(nn.Module):
+    """
+    Causal multi-head self-attention, where each position attends only to itself and earlier positions.
+
+    Args:
+        d_in (int): The last dimension of the input tensor.
+        d_out (int): The last dimension of the output tensor, split evenly across the heads.
+        dropout (float): The dropout rate for the attention weights.
+        context_length (int): The longest sequence the causal mask covers.
+        n_head (int): The number of attention heads.
+        qkv_bias (bool): Whether the query, key and value projections have a bias.
+    """
+
     def __init__(
         self,
         d_in: int,
@@ -69,6 +81,13 @@ class MultiHeadAttention(nn.Module):
         )
 
     def forward(self, encoded_embedding):
+        """
+        Args:
+            encoded_embedding (torch.Tensor): The input, with shape [batch_size, seq_len, d_in].
+
+        Returns:
+            torch.Tensor: The attention output, with shape [batch_size, seq_len, d_out].
+        """
         batch_size, seq_len, d_in = encoded_embedding.shape
         q = self.W_q(encoded_embedding)
         k = self.W_k(encoded_embedding)
@@ -111,13 +130,10 @@ class MultiHeadAttention(nn.Module):
 
 class LayerNorm(nn.Module):
     """
-    LayerNorm class.
+    Normalizes each token vector to mean 0 and variance 1, then applies a learned scale and shift.
 
     Args:
         n_embd (int): The dimension of the input tensor, i.e, the embedding dimension.
-
-    Returns:
-        torch.Tensor: The normalized tensor.
     """
 
     def __init__(self, n_embd):
@@ -127,6 +143,13 @@ class LayerNorm(nn.Module):
         self.shift = nn.Parameter(torch.zeros(n_embd))
 
     def forward(self, x):
+        """
+        Args:
+            x (torch.Tensor): The input, with shape [batch_size, seq_len, n_embd].
+
+        Returns:
+            torch.Tensor: The normalized tensor, with the same shape as the input.
+        """
         mean = x.mean(dim=-1, keepdim=True)
         var = x.var(dim=-1, keepdim=True, unbiased=False)
         norm_x = (x - mean) / torch.sqrt(var + self.epsilon)
@@ -135,13 +158,10 @@ class LayerNorm(nn.Module):
 
 class FeedForward(nn.Module):
     """
-    FeedForward class.
+    Two linear layers with a GELU in between, applied to each position separately.
 
     Args:
         n_embd (int): The dimension of the input tensor, i.e, the embedding dimension.
-
-    Returns:
-        torch.Tensor: The output tensor.
     """
 
     def __init__(self, n_embd):
@@ -151,10 +171,24 @@ class FeedForward(nn.Module):
         self.gelu = nn.GELU(approximate="tanh")
 
     def forward(self, x):
+        """
+        Args:
+            x (torch.Tensor): The input, with shape [batch_size, seq_len, n_embd].
+
+        Returns:
+            torch.Tensor: The output, with the same shape as the input.
+        """
         return self.linear2(self.gelu(self.linear1(x)))
 
 
 class TransformerBlock(nn.Module):
+    """
+    One GPT-2 block, with attention and then a feed forward layer. Each has a LayerNorm before it and a residual connection around it.
+
+    Args:
+        config (dict): The model settings, with the same keys as `config` above.
+    """
+
     def __init__(self, config: dict):
         super().__init__()
         self.layer_norm1 = LayerNorm(config["embed_dim"])
@@ -173,6 +207,13 @@ class TransformerBlock(nn.Module):
         self.ff = FeedForward(config["embed_dim"])
 
     def forward(self, x):
+        """
+        Args:
+            x (torch.Tensor): The input, with shape [batch_size, seq_len, embed_dim].
+
+        Returns:
+            torch.Tensor: The block output, with the same shape as the input.
+        """
         ln1_out = self.layer_norm1(x)
         mha_out = self.mha(ln1_out)
         mha_out_dropout = self.dropout_after_mha(mha_out)
@@ -186,6 +227,13 @@ class TransformerBlock(nn.Module):
 
 
 class GPT2(nn.Module):
+    """
+    The full GPT-2 model, from token IDs to logits (one raw score per vocabulary token).
+
+    Args:
+        config (dict): The model settings, with the same keys as `config` above.
+    """
+
     def __init__(self, config: dict):
         super().__init__()
         self.token_embed = nn.Embedding(
@@ -216,6 +264,13 @@ class GPT2(nn.Module):
                 nn.init.zeros_(module.bias)
 
     def forward(self, x):
+        """
+        Args:
+            x (torch.Tensor): The token IDs, with shape [batch_size, seq_len]. seq_len can be at most context_len.
+
+        Returns:
+            torch.Tensor: The logits, with shape [batch_size, seq_len, vocab_size].
+        """
         batch_size, seq_len = x.shape
         device = x.device
 
