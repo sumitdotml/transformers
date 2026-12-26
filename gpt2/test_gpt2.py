@@ -20,3 +20,10 @@ def test_swapping_earlier_tokens_changes_the_last_logits():
 
 def test_example_sentence_becomes_5_tokens():
     assert input_tensor.tolist() == [[6610, 1110, 286, 23137, 510]]
+
+
+def test_parameter_count_matches_released_gpt2():
+    # building on the meta device, which tracks shapes without allocating the weights
+    with torch.device("meta"):
+        model = GPT2(config)
+    assert sum(p.numel() for p in model.parameters()) == 124_439_808

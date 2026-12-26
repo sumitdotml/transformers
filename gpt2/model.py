@@ -10,7 +10,7 @@ input_tensor = tokenizer.encode(input_text, return_tensors="pt")
 # this is the config of the gpt2 model from the transformers library
 config = {
     "activation_function": "gelu_new",
-    "qkv_bias": False,
+    "qkv_bias": True,
     "attn_pdrop": 0.1,
     "bos_token_id": 50256,
     "embd_pdrop": 0.1,
@@ -46,7 +46,7 @@ class MultiHeadAttention(nn.Module):
         dropout: float,
         context_length: int,
         n_head: int = 12,
-        qkv_bias=False,
+        qkv_bias=True,
     ) -> None:
         super().__init__()
         self.d_in = d_in
