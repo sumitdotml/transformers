@@ -16,6 +16,8 @@ python -m illustrations.run --all                     # writes the 3 images into
 
 ## Parameters
 
+These are from the [Mistral 7B paper](https://arxiv.org/abs/2310.06825). `config.py` has the values from Hugging Face, which set the maximum number of positions to 32768 instead of 8192.
+
 | Parameter | Value |
 |-----------|-------|
 | dim | 4096 |
