@@ -1,5 +1,7 @@
 # Mistral-7B-v0.1
 
+The tests need `pytest` and run from this folder with `python -m pytest`.
+
 ## Parameters
 
 | Parameter | Value |

@@ -103,16 +103,16 @@ class GroupedQueryAttention(nn.Module):
         k = self.wk(x)  # [batch, seq_len, num_kv_heads * head_dim]
         v = self.wv(x)  # [batch, seq_len, num_kv_heads * head_dim]
 
-        q = q.view(batch, seq_len, self.num_heads,
-                   self.head_dim).transpose(1, 2)
-        k = k.view(batch, seq_len, self.num_kv_heads,
-                   self.head_dim).transpose(1, 2)
+        q = q.view(batch, seq_len, self.num_heads, self.head_dim)
+        k = k.view(batch, seq_len, self.num_kv_heads, self.head_dim)
         v = v.view(batch, seq_len, self.num_kv_heads,
                    self.head_dim).transpose(1, 2)
 
         # RoPE positional embeddings
-        q = self.apply_rope(q, offset=offset)
-        k = self.apply_rope(k, offset=offset)
+        # rotating before the transpose, because RoPE reads dim 1 as the token position.
+        # after the transpose dim 1 is num_heads, so the angle would follow the head index
+        q = self.apply_rope(q, offset=offset).transpose(1, 2)
+        k = self.apply_rope(k, offset=offset).transpose(1, 2)
 
         # Initializing the cache from past_key_value if provided
         if past_key_value is not None:
