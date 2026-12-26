@@ -35,6 +35,19 @@ def create_padding_mask(input_ids: torch.Tensor, padding_idx: int = 0) -> torch.
 
 
 class MultiHeadAttention(nn.Module):
+    """
+    Multi-head attention from "Attention Is All You Need", used for both
+    self-attention and cross-attention.
+
+    Args:
+        num_heads (int): Number of attention heads. Must divide d_model.
+        d_model (int): Size of each input and output vector. Each head works on
+            d_k = d_model // num_heads of it.
+        dropout (float): Probability of dropping an attention weight in training.
+        qkv_bias (bool, optional): Whether the query, key, value and output
+            projections have a bias. Defaults to False.
+    """
+
     def __init__(self, num_heads: int, d_model: int, dropout: float, qkv_bias=False):
         super().__init__()
         self.d_model = d_model
@@ -57,6 +70,22 @@ class MultiHeadAttention(nn.Module):
     def scaled_dot_product_attention(
         query, key, value, mask=None, dropout: Optional[nn.Dropout] = None
     ):
+        """
+        Computes softmax(query @ key^T / sqrt(d_k)) @ value.
+
+        Args:
+            query (torch.Tensor): Queries with shape [..., q_seq_len, d_k].
+            key (torch.Tensor): Keys with shape [..., k_seq_len, d_k].
+            value (torch.Tensor): Values with shape [..., k_seq_len, d_k].
+            mask (torch.Tensor, optional): Tensor that broadcasts to
+                [..., q_seq_len, k_seq_len]. Positions equal to 0 are ignored.
+            dropout (nn.Dropout, optional): Dropout applied to the attention weights.
+
+        Returns:
+            tuple[torch.Tensor, torch.Tensor]: The output with shape
+                [..., q_seq_len, d_k], and the attention weights after dropout with
+                shape [..., q_seq_len, k_seq_len].
+        """
         # [batch, q_seq_len, d_model] @ [batch, d_model, k_seq_len] -> [batch, q_seq_len, k_seq_len]
         # or in case of multihead:
         # [batch, num_heads, q_seq_len, d_k] @ [batch, num_heads, d_k, k_seq_len] -> [batch, num_heads, q_seq_len, k_seq_len]
@@ -72,6 +101,24 @@ class MultiHeadAttention(nn.Module):
         return attn, attn_weights
 
     def forward(self, query_input, key_input=None, value_input=None, mask=None):
+        """
+        Runs self-attention if only query_input is given, otherwise attends from
+        query_input to key_input and value_input, which must be given together.
+
+        Args:
+            query_input (torch.Tensor): Tensor with shape [batch, q_seq_len, d_model].
+            key_input (torch.Tensor, optional): Tensor with shape
+                [batch, k_seq_len, d_model]. In cross-attention this is the encoder output.
+            value_input (torch.Tensor, optional): Tensor with the same shape as
+                key_input. In cross-attention this is also the encoder output.
+            mask (torch.Tensor, optional): Tensor that broadcasts to
+                [batch, num_heads, q_seq_len, k_seq_len]. Positions equal to 0 are ignored.
+
+        Returns:
+            tuple[torch.Tensor, torch.Tensor]: The output with shape
+                [batch, q_seq_len, d_model], and the attention weights after dropout
+                with shape [batch, num_heads, q_seq_len, k_seq_len].
+        """
         is_self_attention = key_input is None and value_input is None
         if is_self_attention:
             key_input = query_input
@@ -105,6 +152,12 @@ class MultiHeadAttention(nn.Module):
 
 
 def run_transformer_step_simulation():
+    """
+    Runs self-attention on a small padded batch and prints the attention weights.
+
+    The embeddings go straight into attention. The paper also multiplies them by
+    sqrt(d_model) and adds positional encodings first, which this demo skips.
+    """
     torch.manual_seed(1793)
     print("--- Simulating a step in a Transformer ---")
 
