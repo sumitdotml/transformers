@@ -64,3 +64,31 @@ def test_later_tokens_do_not_change_earlier_logits():
 
     assert torch.allclose(logits[:, :-1], logits_changed[:, :-1], atol=1e-5)
     assert not torch.allclose(logits[:, -1], logits_changed[:, -1], atol=1e-2)
+
+
+def test_cached_pass_matches_full_pass():
+    """Feeding tokens one by one through the KV cache gives the full-pass logits."""
+    model = tiny_llama()
+    input_ids = torch.tensor([[1, 2, 3, 4, 5, 6]])
+    full_logits, _ = model(input_ids)
+
+    cache = None
+    for position in range(input_ids.shape[1]):
+        logits, cache = model(
+            input_ids[:, position : position + 1],
+            offset=position,
+            past_key_values=cache,
+        )
+        assert torch.allclose(logits[:, 0], full_logits[:, position], atol=1e-5)
+
+
+def test_cached_chunk_matches_full_pass():
+    """A chunk of several tokens after a cached prompt also gives the full-pass logits."""
+    model = tiny_llama()
+    input_ids = torch.tensor([[1, 2, 3, 4, 5, 6]])
+    full_logits, _ = model(input_ids)
+
+    _, cache = model(input_ids[:, :3])
+    logits, _ = model(input_ids[:, 3:], offset=3, past_key_values=cache)
+
+    assert torch.allclose(logits, full_logits[:, 3:], atol=1e-5)

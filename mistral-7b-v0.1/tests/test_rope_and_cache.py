@@ -1,7 +1,34 @@
 import torch
 from attention import GroupedQueryAttention
+from mistral import Mistral
 
 SLIDING_WINDOW = 4
+
+
+def tiny_mistral():
+    torch.manual_seed(0)
+    return Mistral(
+        vocab_size=32,
+        hidden_dim=32,
+        max_positional_embeddings=16,
+        eps=1e-5,
+        rope_base=10000.0,
+        sliding_window=SLIDING_WINDOW,
+        ffn_dim=64,
+        num_blocks=2,
+        num_heads=4,
+        num_kv_heads=2,
+    ).eval()
+
+
+def run_in_chunks(model, input_ids, chunk_len):
+    """Feeds the tokens chunk by chunk through the KV cache and joins the logits."""
+    all_logits, cache = [], None
+    for offset in range(0, input_ids.shape[1], chunk_len):
+        chunk = input_ids[:, offset : offset + chunk_len]
+        logits, cache = model(chunk, offset=offset, past_key_values=cache)
+        all_logits.append(logits)
+    return torch.cat(all_logits, dim=1)
 
 
 @torch.no_grad()
@@ -23,3 +50,13 @@ def test_attention_depends_on_token_order():
     output_swapped, _ = attention(swapped)
 
     assert not torch.allclose(output[:, -1], output_swapped[:, -1], atol=1e-4)
+
+
+@torch.no_grad()
+def test_cached_pass_matches_full_pass():
+    """Feeding tokens one by one through the KV cache gives the full-pass logits."""
+    model = tiny_mistral()
+    input_ids = torch.tensor([[1, 2, 3, 4]])  # fits in the window
+    full_logits, _ = model(input_ids)
+
+    assert torch.allclose(run_in_chunks(model, input_ids, 1), full_logits, atol=1e-5)
