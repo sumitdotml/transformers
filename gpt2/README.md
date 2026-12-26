@@ -12,7 +12,7 @@
 
 ## My GPT-2 Implementation: Step-by-Step Forward Pass Documentation <a name="my-gpt-2-implementation-step-by-step-forward-pass-documentation"></a>
 
-From inside `gpt2/`, `python -m forward_trace` prints the shapes of one forward pass, and `python -m pytest` runs the tests (after `pip install pytest`).
+From inside `gpt2/`, `python -m forward_trace` prints the shapes of one forward pass.
 
 Here's how I process input data through my GPT-2 model to generate output logits:
 
