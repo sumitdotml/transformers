@@ -3,30 +3,10 @@ from model import Llama2
 from config import CONFIG
 from transformers import AutoTokenizer
 
-# 1. initializing tokenizer
-tokenizer = AutoTokenizer.from_pretrained("meta-llama/Llama-2-7b-hf")
 
-# 2. getting vocab size from tokenizer
-effective_vocab_size = tokenizer.vocab_size
-
-# 3. initializing model using the tokenizer's vocab size
-model = Llama2(
-    vocab_size=effective_vocab_size,
-    hidden_dim=CONFIG["hidden_size"],
-    num_decoder_layers=CONFIG["num_hidden_layers"],
-    num_heads=CONFIG["num_attention_heads"],
-    num_kv_heads=CONFIG["num_key_value_heads"],
-    ffn_dim=CONFIG["intermediate_size"],
-    max_seq_len=CONFIG["max_position_embeddings"],
-    rope_base=CONFIG["rope_theta"],
-    norm_eps=CONFIG["rms_norm_eps"],
-)
-
-# 4. loading pre-trained weights if available
-# model.load_state_dict(torch.load("path_to_weights.pt"))
-
-
-def generate_text(prompt, max_new_tokens=20, temperature=0.8, top_p=0.9):
+def generate_text(
+    model, tokenizer, prompt, max_new_tokens=20, temperature=0.8, top_p=0.9
+):
     # 1. tokenizing prompt
     print(f"Tokenizing prompt: '{prompt}'")
     input_ids = tokenizer(prompt, return_tensors="pt").input_ids
@@ -91,7 +71,34 @@ def generate_text(prompt, max_new_tokens=20, temperature=0.8, top_p=0.9):
     return prompt + output
 
 
-# 7. testing generation
-prompt = "Once upon a time in a land far away,"
-generated_text = generate_text(prompt)
-print(generated_text)
+def main():
+    # 1. initializing tokenizer
+    tokenizer = AutoTokenizer.from_pretrained("meta-llama/Llama-2-7b-hf")
+
+    # 2. getting vocab size from tokenizer
+    effective_vocab_size = tokenizer.vocab_size
+
+    # 3. initializing model using the tokenizer's vocab size
+    model = Llama2(
+        vocab_size=effective_vocab_size,
+        hidden_dim=CONFIG["hidden_size"],
+        num_decoder_layers=CONFIG["num_hidden_layers"],
+        num_heads=CONFIG["num_attention_heads"],
+        num_kv_heads=CONFIG["num_key_value_heads"],
+        ffn_dim=CONFIG["intermediate_size"],
+        max_seq_len=CONFIG["max_position_embeddings"],
+        rope_base=CONFIG["rope_theta"],
+        norm_eps=CONFIG["rms_norm_eps"],
+    )
+
+    # 4. loading pre-trained weights if available
+    # model.load_state_dict(torch.load("path_to_weights.pt"))
+
+    # 5. testing generation
+    prompt = "Once upon a time in a land far away,"
+    generated_text = generate_text(model, tokenizer, prompt)
+    print(generated_text)
+
+
+if __name__ == "__main__":
+    main()
