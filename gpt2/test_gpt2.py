@@ -1,3 +1,5 @@
+import math
+
 import torch
 from model import GPT2, config, input_tensor
 
@@ -27,3 +29,14 @@ def test_parameter_count_matches_released_gpt2():
     with torch.device("meta"):
         model = GPT2(config)
     assert sum(p.numel() for p in model.parameters()) == 124_439_808
+
+
+def test_fresh_model_loss_is_close_to_a_uniform_guess():
+    torch.manual_seed(0)
+    model = GPT2(tiny_config).eval()
+    tokens = torch.randint(0, 100, (8, 65))
+    logits = model(tokens[:, :-1])
+    loss = torch.nn.functional.cross_entropy(
+        logits.flatten(0, 1), tokens[:, 1:].flatten()
+    )
+    assert abs(loss.item() - math.log(100)) < 0.1

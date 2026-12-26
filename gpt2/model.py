@@ -240,6 +240,13 @@ class GPT2(nn.Module):
         # =====================================================================================
         self.projection.weight = self.token_embed.weight
 
+        # replacing PyTorch's default init, since nn.Embedding starts at std 1 and the tied projection would turn that into very large logits
+        for module in self.modules():
+            if isinstance(module, (nn.Linear, nn.Embedding)):
+                nn.init.normal_(module.weight, std=config["initializer_range"])
+            if isinstance(module, nn.Linear) and module.bias is not None:
+                nn.init.zeros_(module.bias)
+
     def forward(self, x):
         batch_size, seq_len = x.shape
         device = x.device
