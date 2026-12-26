@@ -1,7 +1,8 @@
 import math
 
 import torch
-from model import GPT2, config, input_tensor
+from forward_trace import tokenize
+from model import GPT2, config
 
 tiny_config = config | {"embed_dim": 32, "n_head": 4, "n_layer": 2, "vocab_size": 100}
 
@@ -20,8 +21,11 @@ def test_swapping_earlier_tokens_changes_the_last_logits():
     assert not torch.allclose(model(tokens)[:, -1], model(swapped)[:, -1])
 
 
-def test_example_sentence_becomes_5_tokens():
-    assert input_tensor.tolist() == [[6610, 1110, 286, 23137, 510]]
+def test_tokenizer_ignores_a_local_folder_named_gpt2(tmp_path, monkeypatch):
+    (tmp_path / "gpt2").mkdir()
+    monkeypatch.chdir(tmp_path)
+    tokens = tokenize("Another day of waking up")
+    assert tokens.tolist() == [[6610, 1110, 286, 23137, 510]]
 
 
 def test_parameter_count_matches_released_gpt2():
