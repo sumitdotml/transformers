@@ -1,0 +1,18 @@
+import torch
+from model import GPT2, config
+
+tiny_config = config | {"embed_dim": 32, "n_head": 4, "n_layer": 2, "vocab_size": 100}
+
+
+def test_changing_a_later_token_does_not_change_earlier_logits():
+    model = GPT2(tiny_config).eval()
+    tokens = torch.tensor([[1, 2, 3, 4, 5]])
+    changed = torch.tensor([[1, 2, 3, 4, 9]])
+    torch.testing.assert_close(model(tokens)[:, :4], model(changed)[:, :4])
+
+
+def test_swapping_earlier_tokens_changes_the_last_logits():
+    model = GPT2(tiny_config).eval()
+    tokens = torch.tensor([[1, 2, 3, 4, 5]])
+    swapped = torch.tensor([[2, 1, 3, 4, 5]])
+    assert not torch.allclose(model(tokens)[:, -1], model(swapped)[:, -1])
