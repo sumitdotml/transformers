@@ -12,7 +12,7 @@
 
 ## My GPT-2 Implementation: Step-by-Step Forward Pass Documentation <a name="my-gpt-2-implementation-step-by-step-forward-pass-documentation"></a>
 
-From the repo root, `python gpt2/model.py` prints the shapes of one forward pass, and `python -m pytest gpt2` runs the tests (after `pip install pytest`).
+From inside `gpt2/`, `python -m forward_trace` prints the shapes of one forward pass, and `python -m pytest` runs the tests (after `pip install pytest`).
 
 Here's how I process input data through my GPT-2 model to generate output logits:
 
@@ -93,13 +93,13 @@ Finally, I take the normalized output from the previous step and pass it through
 
 Dropout is applied in three places in a standard GPT-2 model, each with its own setting (all three are 0.1 in my config):
 
-- Attention weight dropout (`attn_pdrop`) is applied inside the MultiHeadAttention module, directly to the attention weights after the softmax but before multiplying by the Value vectors. My [MultiHeadAttention class](model.py#L115) uses `self.dropout` (initialized with `attn_pdrop`) for this purpose.
-- Residual path dropout (`resid_pdrop`) is applied after the main operation of each sub-layer (MHA and FFN) within the TransformerBlock, but before adding the result back to the residual pathway (the skip connection). My [TransformerBlock class](model.py#L195-L196) does this with `self.dropout_after_mha` and `self.dropout_after_ffn`, both initialized with `resid_pdrop`.
-- Embedding dropout (`embd_pdrop`) is applied once, right after the token embeddings and positional embeddings have been summed together, before the input goes into the first TransformerBlock. My [GPT2 class](model.py#L283) does this in its `forward` method with `self.embeddings_dropout`.
+- Attention weight dropout (`attn_pdrop`) is applied inside the MultiHeadAttention module, directly to the attention weights after the softmax but before multiplying by the Value vectors. My [MultiHeadAttention class](model.py#L109) uses `self.dropout` (initialized with `attn_pdrop`) for this purpose.
+- Residual path dropout (`resid_pdrop`) is applied after the main operation of each sub-layer (MHA and FFN) within the TransformerBlock, but before adding the result back to the residual pathway (the skip connection). My [TransformerBlock class](model.py#L189-L190) does this with `self.dropout_after_mha` and `self.dropout_after_ffn`, both initialized with `resid_pdrop`.
+- Embedding dropout (`embd_pdrop`) is applied once, right after the token embeddings and positional embeddings have been summed together, before the input goes into the first TransformerBlock. My [GPT2 class](model.py#L277) does this in its `forward` method with `self.embeddings_dropout`.
 
 ### On Embedding Dimensions (768 vs 50257) and Comparison to Original Transformer <a name="on-embedding-dimensions-768-vs-50257-and-comparison-to-original-transformer"></a>
 
-The embedding dimensions are 768 throughout the whole process in GPT-2 and reach 50257 at the very end (due to [final nn.Linear projection](model.py#L252) having `vocab_size` as its output size). The original transformer kept 512 (`d_model`) from the embedding step to the end of the decoder stack, and then also projected to its vocabulary size. So why does GPT-2 go from 768 to 50257?
+The embedding dimensions are 768 throughout the whole process in GPT-2 and reach 50257 at the very end (due to [final nn.Linear projection](model.py#L246) having `vocab_size` as its output size). The original transformer kept 512 (`d_model`) from the embedding step to the end of the decoder stack, and then also projected to its vocabulary size. So why does GPT-2 go from 768 to 50257?
 
 The internal dimension is `embed_dim = 768`. From the initial combined embeddings through all 12 Transformer blocks and the final LayerNorm, the tensor shape for each token's representation is `[batch_size, seq_len, 768]`. This 768 is the model's internal working dimension (`d_model` in the original paper's terminology, `embed_dim` in my config).
 
