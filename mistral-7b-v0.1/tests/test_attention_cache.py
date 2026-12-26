@@ -738,7 +738,7 @@ def test_gqa_forward_integration():
     print_named_tensor("attention_mask for S4", attn_mask_s4)
 
     output_s4, (k_cache_s4, v_cache_s4) = gqa_s4.forward(
-        x_s4, offset=offset_s4, attention_mask=attn_mask_s4
+        x_s4, offset=offset_s4, padding_mask=attn_mask_s4
     )
     print_named_tensor("Output_s4 with padding", output_s4, print_values=False)
     print_named_tensor("k_cache with padding", k_cache_s4, print_values=False)
