@@ -7,6 +7,23 @@ from rmsnorm import RMSNorm
 
 
 class Mistral(nn.Module):
+    """
+    The Mistral 7B architecture, from token IDs to logits.
+
+    Args:
+        vocab_size (int): Number of tokens in the vocabulary.
+        hidden_dim (int): Dimension of the token vectors.
+        max_positional_embeddings (int): Number of positions RoPE is precomputed for.
+        eps (float): Epsilon for all RMSNorms.
+        rope_base (float): Base of the RoPE frequencies.
+        sliding_window (int): Number of tokens each token can attend to, itself included.
+        ffn_dim (int): Inner dimension of the feed-forward networks.
+        num_blocks (int): Number of decoder blocks.
+        num_heads (int): Number of query heads.
+        num_kv_heads (int): Number of key/value heads.
+        tie_word_embeddings (bool): Whether the output head reuses the embedding weights.
+    """
+
     def __init__(
         self,
         vocab_size: int,
@@ -55,44 +72,39 @@ class Mistral(nn.Module):
 
     def forward(
         self,
-        input_ids,
+        input_ids: torch.Tensor,
         padding_mask: Optional[torch.Tensor] = None,
         offset: int = 0,
-        past_key_values: Optional[Tuple[torch.Tensor, torch.Tensor]] = None,
-    ):
+        past_key_values: Optional[Tuple[Tuple[torch.Tensor, torch.Tensor], ...]] = None,
+    ) -> Tuple[torch.Tensor, Tuple[Tuple[torch.Tensor, torch.Tensor], ...]]:
         """
-        Forward pass of the Mistral model.
+        Predicts the next token at each position of input_ids.
 
         Args:
-            input_ids: Token IDs [batch_size, seq_len]
-            padding_mask: Optional padding mask [batch_size, 1, 1/seq_len, seq_len]
-                            This is just the padding mask from the input sequence.
-                            Causal and sliding window masks are handled internally.
-            offset: Position offset for the current sequence
-            past_key_values: Optional cached KV tensors for generation
+            input_ids (torch.Tensor): Token IDs [batch_size, seq_len]
+            padding_mask (torch.Tensor, optional): 0 for real tokens and -inf for padding,
+                [batch_size, 1, seq_len or 1, total_len]. It ends at the newest token. If the
+                cached tokens include padding, it has to cover them too. Attention adds the
+                causal and sliding window masks itself.
+            offset (int): Position of the first token of input_ids in the whole text.
+            past_key_values (Tuple[Tuple[torch.Tensor, torch.Tensor], ...], optional): Caches
+                returned by an earlier call, one key and value pair per block.
 
         Returns:
-            logits: Output logits [batch_size, seq_len, vocab_size]
-            new_kv_cache: Updated key-value cache for incremental decoding
+            Tuple[torch.Tensor, Tuple[Tuple[torch.Tensor, torch.Tensor], ...]]: Logits
+                [batch_size, seq_len, vocab_size], and the updated caches.
         """
-
         x = self.input_embedding(input_ids)
 
-        # Determine if we're processing a prompt or doing autoregressive generation
         is_prompt_processing = past_key_values is None
 
         new_caches = []
 
         for i, decoder_block in enumerate(self.blocks):
-            # getting the cache for the current layer
             layer_past_kv_cache = (
                 past_key_values[i] if not is_prompt_processing else None
             )
 
-            # Each decoder block handles mask creation including:
-            # 1. Padding (from attention_mask)
-            # 2. Causal masking (created internally)
-            # 3. Sliding window (created internally)
             x, current_kv_cache = decoder_block(
                 x,
                 padding_mask=padding_mask,
@@ -100,7 +112,6 @@ class Mistral(nn.Module):
                 past_key_value=layer_past_kv_cache,
             )
 
-            # storing the updated cache irrespective of prompt processing or autoregressive generation
             new_caches.append(current_kv_cache)
 
         x = self.final_norm(x)

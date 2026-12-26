@@ -8,6 +8,23 @@ from rmsnorm import RMSNorm
 
 
 class MistralDecoderBlock(nn.Module):
+    """
+    One Mistral layer, made of attention and a feed-forward network.
+
+    Each of the two gets a normalized input, and its output is added back to the input it had
+    before the normalization.
+
+    Args:
+        hidden_dim (int): Dimension of the token vectors.
+        eps (float): Epsilon for both RMSNorms.
+        num_heads (int): Number of query heads.
+        num_kv_heads (int): Number of key/value heads.
+        rope_base (float): Base of the RoPE frequencies.
+        max_positional_embeddings (int): Number of positions RoPE is precomputed for.
+        sliding_window (int): Number of tokens each token can attend to, itself included.
+        ffn_dim (int): Inner dimension of the feed-forward network.
+    """
+
     def __init__(
         self,
         hidden_dim: int,
@@ -21,7 +38,6 @@ class MistralDecoderBlock(nn.Module):
     ) -> None:
         super().__init__()
 
-        # ===== Sublayer 1: RMSNorm, GQA, Residual Connection
         self.pre_gqa_norm = RMSNorm(d_model=hidden_dim, eps=eps)
         self.gqa = GroupedQueryAttention(
             d_model=hidden_dim,
@@ -31,8 +47,6 @@ class MistralDecoderBlock(nn.Module):
             max_position_embeddings=max_positional_embeddings,
             sliding_window=sliding_window,
         )
-
-        # ===== Sublayer 2: RMSNorm, FFN (SwiGLU), Residual Connection
 
         self.pre_ffn_norm = RMSNorm(d_model=hidden_dim, eps=eps)
         self.ff = FeedForward(hidden_dim=hidden_dim, ffn_dim=ffn_dim)
@@ -45,20 +59,21 @@ class MistralDecoderBlock(nn.Module):
         offset: int = 0,
     ) -> Tuple[torch.Tensor, Tuple[torch.Tensor, torch.Tensor]]:
         """
-        Forward pass for the Mistral decoder block.
+        Runs the tokens through attention and the feed-forward network.
 
         Args:
-            x: Input tensor [batch, seq_len, hidden_dim]
-            padding_mask: Optional padding mask from input sequence
-                            (Causal and sliding window masks are created in the attention module)
-            past_key_value: Optional cached key-value pair from previous forward passes
-            offset: Position offset for the current sequence
+            x (torch.Tensor): Input tensor [batch, seq_len, hidden_dim]
+            padding_mask (torch.Tensor, optional): 0 for real tokens and -inf for padding,
+                [batch, 1, seq_len or 1, total_len]. Attention adds the causal and sliding
+                window masks itself.
+            past_key_value (Tuple[torch.Tensor, torch.Tensor], optional): This layer's cache
+                from an earlier call.
+            offset (int): Position of the first token of x in the whole text.
 
         Returns:
-            output: Output tensor after attention and feed-forward layers
-            current_key_value: Updated KV cache for this layer
+            Tuple[torch.Tensor, Tuple[torch.Tensor, torch.Tensor]]: Output tensor
+                [batch, seq_len, hidden_dim], and the updated cache of this layer.
         """
-        # ======Sublayer 1
         pre_gqa_residual = x
         x = self.pre_gqa_norm(x)
         attn_output, current_key_value = self.gqa(
@@ -70,7 +85,6 @@ class MistralDecoderBlock(nn.Module):
 
         h = attn_output + pre_gqa_residual
 
-        # ====== Sublayer 2
         pre_ffn_residual = h
 
         h = self.pre_ffn_norm(h)

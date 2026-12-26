@@ -1,6 +1,20 @@
 # Mistral-7B-v0.1
 
+## Running it
+
+All commands run from this folder. The illustrations need `matplotlib`.
+
+```bash
+python -m scripts.validate_rope                       # checks RoPE step by step
+python -m scripts.rolling_buffer_cache_exercise       # small warm-up for the rolling buffer
+python -m illustrations.run --all                     # writes the 3 images into illustrations/
+```
+
+`python -m illustrations.run --all --output-dir some/folder` writes the images somewhere else.
+
 ## Parameters
+
+These are from the [Mistral 7B paper](https://arxiv.org/abs/2310.06825). `config.py` has the values from Hugging Face, which set the maximum number of positions to 32768 instead of 8192.
 
 | Parameter | Value |
 |-----------|-------|

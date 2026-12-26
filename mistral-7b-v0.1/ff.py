@@ -5,20 +5,17 @@ import torch.nn.functional as F
 
 class FeedForward(nn.Module):
     """
-    SwiGLU feed-forward module.
+    SwiGLU feed-forward network.
 
-    This implements the SwiGLU variant of the GLU activation function
-    with a pair of projection matrices and SiLU (Swish) activation.
+    One projection goes through SiLU (Swish) and becomes a gate for the other one. A third
+    projection brings the result back to hidden_dim.
+
+    Args:
+        hidden_dim (int): Input and output dimension.
+        ffn_dim (int): Inner dimension.
     """
 
     def __init__(self, hidden_dim: int, ffn_dim: int):
-        """
-        Initialize the SwiGLU module.
-
-        Args:
-            hidden_dim (int): Input and output dimension
-            ffn_dim (int): Intermediate dimension for the feed-forward network
-        """
         super().__init__()
         self.hidden_dim = hidden_dim
         self.ffn_dim = ffn_dim
@@ -29,7 +26,7 @@ class FeedForward(nn.Module):
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """
-        Forward pass for the SwiGLU module.
+        Applies the feed-forward network to each token separately.
 
         Args:
             x (torch.Tensor): Input tensor [batch_size, seq_len, hidden_dim]
@@ -37,17 +34,13 @@ class FeedForward(nn.Module):
         Returns:
             torch.Tensor: Output tensor [batch_size, seq_len, hidden_dim]
         """
-        # Gate and up projections
         gate = self.w_gate(x)  # [batch_size, seq_len, ffn_dim]
         up = self.w_up(x)  # [batch_size, seq_len, ffn_dim]
 
-        # Applying SiLU (Swish) activation to the gate
         activated_gate = F.silu(gate)  # [batch_size, seq_len, ffn_dim]
 
-        # Element-wise multiplication
         intermediate = activated_gate * up  # [batch_size, seq_len, ffn_dim]
 
-        # Down projection
         output = self.w_down(intermediate)  # [batch_size, seq_len, hidden_dim]
 
         return output

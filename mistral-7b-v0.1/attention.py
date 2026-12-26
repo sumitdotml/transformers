@@ -8,17 +8,20 @@ from mask import SlidingWindowMask
 from rope import RoPE
 
 
-# GQA with Sliding Window Attention
 class GroupedQueryAttention(nn.Module):
     """
-    Grouped Query Attention with Sliding Window for the Mistral architecture.
+    Grouped-query attention with a sliding window, as in Mistral 7B.
 
-    This implementation handles:
-    1. Grouped queries (where multiple query heads share the same key/value heads)
-    2. Sliding window attention (limiting context to a fixed window)
-    3. Rotary positional embeddings
-    4. KV caching for efficient autoregressive generation
-    5. Comprehensive attention masking (padding + causal + sliding window)
+    Several query heads share one key/value head, RoPE rotates the queries and keys by
+    position, and each token sees at most the last `sliding_window` tokens, itself included.
+
+    Args:
+        d_model (int): Dimension of the token vectors. Must be divisible by num_heads.
+        num_heads (int): Number of query heads.
+        num_kv_heads (int): Number of key/value heads. Must divide num_heads.
+        rope_base (float): Base of the RoPE frequencies.
+        sliding_window (int): Number of tokens each token can attend to, itself included.
+        max_position_embeddings (int): Number of positions RoPE is precomputed for.
     """
 
     def __init__(
@@ -44,7 +47,6 @@ class GroupedQueryAttention(nn.Module):
         self.head_dim = d_model // num_heads
         self.repeats = self.num_heads // self.num_kv_heads
 
-        # Projection matrices
         self.wq = nn.Linear(in_features=d_model,
                             out_features=d_model, bias=False)
         self.wk = nn.Linear(
@@ -60,16 +62,13 @@ class GroupedQueryAttention(nn.Module):
             d_model=self.head_dim, max_seq_len=max_position_embeddings, base=rope_base
         )
 
-        # Creating the rolling buffer for keys and values
         self.kv_cache = RollingBufferCache(
             buffer_size=sliding_window,
             kv_dim=self.head_dim,
         )
 
-        # Scaling factor for attention scores
         self.scale = 1.0 / math.sqrt(self.head_dim)
 
-        # Creating the attention mask generator - handles both causal constraint and sliding window
         self.mask_generator = SlidingWindowMask(sliding_window=sliding_window)
 
     def forward(
@@ -80,22 +79,23 @@ class GroupedQueryAttention(nn.Module):
         padding_mask: Optional[torch.Tensor] = None,
     ) -> Tuple[torch.Tensor, Tuple[torch.Tensor, torch.Tensor]]:
         """
-        Forward pass for Grouped Query Attention with Sliding Window.
+        Attends from the tokens in x to themselves and to the cached tokens before them.
 
         Args:
-            x: Input tensor [batch, seq_len, d_model]
-            offset: Position offset for current sequence
-            past_key_value: Optional cached key-value pair from previous forward passes
-            padding_mask: Optional padding mask. This mask is crucial and must handle:
-                            1. Padding in the current query `x`.
-                            2. Padding in the historical key/value pairs retrieved from the
-                               cache (if prefill involved padding).
-                            It will be combined with the sliding window causal mask.
-                            Expected shape like (batch, 1, q_len, kv_len) or (batch, 1, 1, kv_len).
+            x (torch.Tensor): Input tensor [batch, seq_len, d_model]
+            offset (int): Position of the first token of x in the whole text.
+            past_key_value (Tuple[torch.Tensor, torch.Tensor], optional): Cache returned by an
+                earlier call, which this call continues from. Without it, offset 0 starts a new
+                text and a later offset continues from the last call.
+            padding_mask (torch.Tensor, optional): 0 for real tokens and -inf for padding,
+                [batch, 1, seq_len or 1, total_len]. It ends at the newest token. If the cached
+                tokens include padding, it has to cover them too, because the tokens it leaves
+                out count as real.
 
         Returns:
-            output: Output tensor [batch, seq_len, d_model]
-            new_kv: Tuple of key-value cache tensors
+            Tuple[torch.Tensor, Tuple[torch.Tensor, torch.Tensor]]: Output tensor
+                [batch, seq_len, d_model], and the updated key and value caches, each
+                [batch, num_kv_heads, sliding_window, head_dim].
         """
         batch, seq_len, _ = x.shape
 
@@ -108,22 +108,19 @@ class GroupedQueryAttention(nn.Module):
         v = v.view(batch, seq_len, self.num_kv_heads,
                    self.head_dim).transpose(1, 2)
 
-        # RoPE positional embeddings
         # rotating before the transpose, because RoPE reads dim 1 as the token position.
         # after the transpose dim 1 is num_heads, so the angle would follow the head index
         q = self.apply_rope(q, offset=offset).transpose(1, 2)
         k = self.apply_rope(k, offset=offset).transpose(1, 2)
 
-        # Initializing the cache from past_key_value if provided
+        # continuing from the cache that was passed, even if this layer still holds another one.
+        # that other one can belong to a different text
         if past_key_value is not None:
-            past_k, past_v = past_key_value
-            if (
-                self.kv_cache.k_cache is None
-                or self.kv_cache.k_cache.shape != past_k.shape
-                or self.kv_cache.k_cache.device != past_k.device
-            ):
-                self.kv_cache.k_cache = past_k
-                self.kv_cache.v_cache = past_v
+            self.kv_cache.k_cache, self.kv_cache.v_cache = past_key_value
+        elif offset == 0:
+            # dropping the last text's cache. in training it still points to the last step's
+            # gradient graph, which is already freed
+            self.kv_cache.k_cache, self.kv_cache.v_cache = None, None
 
         current_total_len = offset + seq_len
 
@@ -132,7 +129,7 @@ class GroupedQueryAttention(nn.Module):
         k_window, v_window = self.kv_cache.join_past(k, v, current_total_len)
         self.kv_cache.update(k, v, current_total_len)
 
-        # GQA by repeating KV heads to match query heads
+        # repeating the KV heads, so that each query head has one to work with
         if self.repeats > 1:
             k_expanded = torch.repeat_interleave(
                 k_window, repeats=self.repeats, dim=1)
@@ -142,11 +139,6 @@ class GroupedQueryAttention(nn.Module):
             k_expanded = k_window
             v_expanded = v_window
 
-        # Generating the attention mask for the sliding window
-        # Note: This includes THREE types of masking in one tensor:
-        # 1. Padding mask: From the attention_mask input parameter
-        # 2. Causal mask: Each token can only attend to itself and previous tokens
-        # 3. Sliding window: Each token can only attend to at most sliding_window previous tokens
         combined_mask = self.mask_generator.get_mask(
             batch_size=batch,
             q_len=seq_len,
@@ -157,19 +149,17 @@ class GroupedQueryAttention(nn.Module):
             dtype=x.dtype,
         )
 
-        q_scaled = q * self.scale  # scaling before the attention computation
+        q_scaled = q * self.scale
         attn_scores = torch.matmul(q_scaled, k_expanded.transpose(2, 3))
         attn_scores = attn_scores + combined_mask
         attn_weights = torch.softmax(
             attn_scores.float(), dim=-1).to(attn_scores.dtype)
         attn_output = torch.matmul(attn_weights, v_expanded)
 
-        # Reshaping and projecting back to the model dimension
         attn_output = (
             attn_output.transpose(1, 2).contiguous().view(
                 batch, seq_len, self.d_model)
         )
         output = self.wo(attn_output)
 
-        # Output and the updated KV cache
         return output, (self.kv_cache.k_cache, self.kv_cache.v_cache)
