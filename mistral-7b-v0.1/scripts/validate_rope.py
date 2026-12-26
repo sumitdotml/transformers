@@ -1,5 +1,7 @@
 """
 RoPE validation script, generated with gemini-2.5-pro-exp-03-25.
+
+Run it from the mistral-7b-v0.1 folder with `python -m scripts.validate_rope`.
 """
 
 import math
