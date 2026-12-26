@@ -66,18 +66,19 @@ A2. Calculate Q, K, V: Project `norm_x` using three separate linear layers to ge
 - Input Shape: `[batch_size, seq_len, hidden_dim]` (for each projection)
 - Output Shapes (Q, K, V): `[batch_size, seq_len, hidden_dim]`
 
-A3. Reshape for Multi-Head: Split the hidden_dim dimension into `num_heads` and `head_dim`. Transpose to prepare for attention calculation.
+A3. Reshape for Multi-Head: Split the hidden_dim dimension into `num_heads` and `head_dim`.
 
-- Operation: Reshape & Transpose
+- Operation: Reshape
 - Input Shapes (Q, K, V): `[batch_size, seq_len, hidden_dim]`
-- Output Shapes (Q, K, V): `[batch_size, num_heads, seq_len, head_dim]`
+- Output Shapes (Q, K, V): `[batch_size, seq_len, num_heads, head_dim]`
 
 A4. Apply Rotary Positional Embedding (RoPE): Modify the Q and K tensors using the precomputed RoPE frequencies based on token positions.
 
 - Component: RoPE application function (using `cos_cached`, `sin_cached`).
-- Input Shapes (Q, K): `[batch_size, num_heads, seq_len, head_dim]`
-- Output Shapes (Q_rotated, K_rotated): `[batch_size, num_heads, seq_len, head_dim]`
+- Input Shapes (Q, K): `[batch_size, seq_len, num_heads, head_dim]`
+- Output Shapes (Q_rotated, K_rotated): `[batch_size, seq_len, num_heads, head_dim]`
 - Note: V is not rotated.
+- Transpose: After the rotation, Q_rotated, K_rotated and V are transposed to `[batch_size, num_heads, seq_len, head_dim]` for the attention calculation. RoPE comes first because it reads dim 1 as the position axis.
 - Position Handling: During training/full sequence processing, use positions 0 to seq_len-1. During inference with KV cache, use the absolute position index for the current token(s) being processed.
 
 A5. KV Caching (Inference Only):

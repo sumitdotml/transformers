@@ -1,0 +1,41 @@
+import torch
+from model import GroupedMultiQueryAttention, RoPE
+
+
+def test_rope_rotates_by_position_and_not_by_head():
+    """The same vector is rotated differently at each position, but equally in each head."""
+    rope = RoPE(d_model=8, max_seq_len=16, base=10000.0)
+    rotated = rope(torch.ones(1, 5, 4, 8))  # [batch, seq_len, num_heads, head_dim]
+
+    for position in range(1, 5):
+        assert not torch.allclose(rotated[:, position], rotated[:, 0])
+    for head in range(1, 4):
+        assert torch.equal(rotated[:, :, head], rotated[:, :, 0])
+
+
+def test_rope_dot_product_depends_only_on_distance():
+    """A query at position m and a key at position n score the same for equal m - n."""
+    torch.manual_seed(0)
+    rope = RoPE(d_model=8, max_seq_len=16, base=10000.0)
+    q, k = torch.randn(2, 1, 1, 1, 8)  # each [batch, seq_len, num_heads, head_dim]
+
+    def score(m, n):
+        return (rope(q, offset=m) * rope(k, offset=n)).sum()
+
+    assert torch.allclose(score(5, 3), score(12, 10), atol=1e-5)
+    assert not torch.allclose(score(5, 3), score(5, 1), atol=1e-2)
+
+
+def test_attention_depends_on_token_order():
+    """Swapping two earlier tokens changes what the last token reads from them."""
+    torch.manual_seed(0)
+    attention = GroupedMultiQueryAttention(
+        hidden_dim=32, num_heads=4, num_kv_heads=2, max_seq_len=16, rope_base=10000.0
+    )
+    x = torch.randn(1, 5, 32)  # [batch, seq_len, hidden_dim]
+    swapped = x[:, [1, 0, 2, 3, 4]]
+
+    output, _ = attention(x)
+    output_swapped, _ = attention(swapped)
+
+    assert not torch.allclose(output[:, -1], output_swapped[:, -1], atol=1e-4)
