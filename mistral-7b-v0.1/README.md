@@ -2,11 +2,9 @@
 
 ## Running it
 
-All commands run from this folder. The tests need `pytest` and the illustrations need `matplotlib`.
+All commands run from this folder. The illustrations need `matplotlib`.
 
 ```bash
-python -m pytest                                      # all tests
-python -m pytest -s tests/test_attention_cache.py     # also prints the cache and mask tensors
 python -m scripts.validate_rope                       # checks RoPE step by step
 python -m scripts.rolling_buffer_cache_exercise       # small warm-up for the rolling buffer
 python -m illustrations.run --all                     # writes the 3 images into illustrations/

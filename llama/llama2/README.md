@@ -4,10 +4,9 @@ My attempt at implementing LLaMA2.
 
 ## Running it
 
-All commands run from this folder. The tests need `pytest`.
+All commands run from this folder.
 
 ```bash
-python -m pytest                    # all tests
 python -m generate                  # generates text with the full 7B config
 PYTHONPATH=$PWD jupyter lab         # practice notebooks, two of them import model.py
 ```
