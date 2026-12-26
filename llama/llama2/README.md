@@ -19,6 +19,7 @@ PYTHONPATH=$PWD jupyter lab         # practice notebooks, two of them import mod
 - [Key Formulas and Concepts](#Key-Formulas-and-Concepts)
   - [Rotary Position Embeddings (RoPE)](#RoPE)
   - [RoPE Exercises](#RoPE-Exercises)
+  - [RoPE Implementation](./RoPE.md)
 - [Notes on caching, prompt processing, and generation logic](./notes.md)
 - [References](#References)
   - [Blogs](#Blogs)
@@ -129,6 +130,7 @@ _Dot Product Property (for verification)_: The dot product contribution from pai
 
 #
 
+<a name="RoPE-Exercises"></a>
 <details>
 <summary>RoPE Exercises for Intuition</summary>
 
@@ -226,7 +228,7 @@ Use the same `d=4`, `base=4`, $θ_0$, $θ_1$ as in Exercise 4.
 </details>
 
 <details>
-<summary>Answers</summary>
+<summary>Answers (Exercises 1 and 2)</summary>
 
 <br />
 
@@ -249,6 +251,7 @@ Original pair $[x, y] = [3, 4]$.
 Angle $α = 1$.
 
 $x' = x * cos(α) - y * sin(α) = 3 * cos(1) - 4 * sin(1)$
+
 $y' = x * sin(α) + y * cos(α) = 3 * sin(1) + 4 * cos(1)$
 
 So,
@@ -260,7 +263,9 @@ $$q'_m = \begin{bmatrix} 3 * cos(1) - 4 * sin(1) \\ 3 * sin(1) + 4 * cos(1) \end
 Rotation Angles:
 
 $θ_0$ = 1 (from Ex 1 setup reuse).
+
 $α_q = m * θ_0 = (π/2) * 1 = π/2$.
+
 $α_k = n * θ_0 = π * 1 = π$.
 
 Rotated Query $q'_m$:
@@ -303,8 +308,8 @@ $$(q'_m)^T (k'_n) = \begin{bmatrix} 0 \\ 1 \end{bmatrix} \cdot \begin{bmatrix} 0
 
 ### Papers <a name="Papers"></a>
 
-- [LLaMA2 Paper](https://arxiv.org/abs/2402.12578)
-- [Group Query Attention Paper](https://arxiv.org/abs/2305.13245)
+- [LLaMA2 Paper](https://arxiv.org/abs/2307.09288)
+- [Grouped-Query Attention Paper](https://arxiv.org/abs/2305.13245)
 - [RMSNorm Paper](https://arxiv.org/abs/1910.07467)
 - [SwiGLU Paper](https://arxiv.org/abs/2002.05202)
 - [RoPE Paper](https://arxiv.org/abs/2104.09864)
