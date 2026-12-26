@@ -63,6 +63,39 @@ class RollingBufferCache(nn.Module):
                 device=device,
             )
 
+    def join_past(
+        self,
+        k: torch.Tensor,
+        v: torch.Tensor,
+        current_seq_len: int,
+    ) -> Tuple[torch.Tensor, torch.Tensor]:
+        """
+        Put the cached tokens that the new tokens can still attend to in front of the new tokens.
+
+        Args:
+            k: New key tensors [batch, num_kv_heads, seq_len, head_dim]
+            v: New value tensors [batch, num_kv_heads, seq_len, head_dim]
+            current_seq_len: Current position in the sequence (offset + seq_len)
+
+        Returns:
+            Tuple of keys and values [batch, num_kv_heads, past_len + seq_len, head_dim],
+            where past_len is at most buffer_size - 1
+        """
+        batch, num_heads, seq_len, head_dim = k.shape
+        self._ensure_cache_initialized(
+            batch, num_heads, head_dim, k.dtype, k.device)
+
+        # The first new token attends to itself and at most (buffer_size - 1) tokens before it
+        start_pos = current_seq_len - seq_len
+        past_len = min(start_pos, self.buffer_size - 1)
+        past_positions = torch.arange(
+            start_pos - past_len, start_pos, device=k.device)
+        physical_indices = past_positions % self.buffer_size
+
+        k_joined = torch.cat([self.k_cache[:, :, physical_indices], k], dim=2)
+        v_joined = torch.cat([self.v_cache[:, :, physical_indices], v], dim=2)
+        return k_joined, v_joined
+
     def update(
         self,
         k: torch.Tensor,
@@ -80,6 +113,9 @@ class RollingBufferCache(nn.Module):
         Returns:
             Tuple of windowed keys and values for attention
         """
+        # keeping only the last buffer_size tokens, so that a long chunk writes each slot once
+        k = k[:, :, -self.buffer_size:]
+        v = v[:, :, -self.buffer_size:]
         batch, num_heads, seq_len, head_dim = k.shape
 
         # Initializing the cache if needed

@@ -277,16 +277,21 @@ class GroupedMultiQueryAttention(nn.Module):
         k = self.W_k(x)  # [batch, seq_len_curr, num_kv_heads * head_dim]
         v = self.W_v(x)  # [batch, seq_len_curr, num_kv_heads * head_dim]
 
-        # [batch, seq_len_curr, hidden_dim] -> [batch, seq_len_curr, num_heads, head_dim] -> [batch, num_heads, seq_len_curr, head_dim]
-        q = q.view(batch, seq_len, self.num_heads, self.head_dim).transpose(1, 2)
+        # [batch, seq_len_curr, hidden_dim] -> [batch, seq_len_curr, num_heads, head_dim]
+        q = q.view(batch, seq_len, self.num_heads, self.head_dim)
 
-        # [batch, seq_len_curr, num_kv_heads * head_dim] -> [batch, seq_len_curr, num_kv_heads, head_dim] ->
-        # -> [batch, num_kv_heads, seq_len_curr, head_dim]
-        k = k.view(batch, seq_len, self.num_kv_heads, self.head_dim).transpose(1, 2)
-        v = v.view(batch, seq_len, self.num_kv_heads, self.head_dim).transpose(1, 2)
+        # [batch, seq_len_curr, num_kv_heads * head_dim] -> [batch, seq_len_curr, num_kv_heads, head_dim]
+        k = k.view(batch, seq_len, self.num_kv_heads, self.head_dim)
+        v = v.view(batch, seq_len, self.num_kv_heads, self.head_dim)
 
-        q = self.rope(q, offset=offset)  # [batch, num_heads, seq_len_curr, head_dim]
-        k = self.rope(k, offset=offset)  # [batch, num_kv_heads, seq_len_curr, head_dim]
+        # rotating before the transpose, because RoPE reads dim 1 as the token position.
+        # after the transpose dim 1 is num_heads, so the angle would follow the head index
+        q = self.rope(q, offset=offset)  # [batch, seq_len_curr, num_heads, head_dim]
+        k = self.rope(k, offset=offset)  # [batch, seq_len_curr, num_kv_heads, head_dim]
+
+        q = q.transpose(1, 2)  # [batch, num_heads, seq_len_curr, head_dim]
+        k = k.transpose(1, 2)  # [batch, num_kv_heads, seq_len_curr, head_dim]
+        v = v.transpose(1, 2)  # [batch, num_kv_heads, seq_len_curr, head_dim]
 
         cache_k, cache_v = (
             past_key_value if past_key_value is not None else (None, None)
@@ -414,6 +419,7 @@ class DecoderBlock(nn.Module):
         x: torch.Tensor,
         offset: int = 0,
         past_key_value: Optional[Tuple[torch.Tensor, torch.Tensor]] = None,
+        attention_mask: Optional[torch.Tensor] = None,
     ) -> Tuple[torch.Tensor, Tuple[torch.Tensor, torch.Tensor]]:
 
         ##################################
@@ -425,7 +431,10 @@ class DecoderBlock(nn.Module):
 
         # GQA
         attn_output, current_key_value = self.attention(
-            normalized_x, offset=offset, past_key_value=past_key_value
+            normalized_x,
+            offset=offset,
+            past_key_value=past_key_value,
+            attention_mask=attention_mask,
         )
 
         # ---------- Residual 1 ----------
@@ -530,6 +539,15 @@ class Llama2(nn.Module):
         """
         new_caches = []
 
+        # masking later tokens, since a token that sees the next one can copy it instead of predicting it.
+        # row i is the i-th current token. it sees every cached token and the current tokens up to itself
+        seq_len = input_ids.shape[1]
+        seq_len_cache = 0 if is_prompt_processing else past_key_values[0][0].shape[2]
+        causal_mask = torch.ones(
+            seq_len, seq_len_cache + seq_len, device=input_ids.device
+        ).tril(diagonal=seq_len_cache)
+        causal_mask = causal_mask[None, None]  # [1, 1, seq_len_curr, seq_len_total]
+
         ######### 2. Decoder Blocks #############
 
         # looping through decoder blocks
@@ -540,9 +558,12 @@ class Llama2(nn.Module):
                 past_key_values[i] if not is_prompt_processing else None
             )
 
-            # passing input, offset, and layer-specific cache through the block
+            # passing input, offset, layer-specific cache, and causal mask through the block
             x, current_kv_cache = decoder_block(
-                x, offset=offset, past_key_value=layer_past_kv_cache
+                x,
+                offset=offset,
+                past_key_value=layer_past_kv_cache,
+                attention_mask=causal_mask,
             )
 
             # storing the updated cache irrespective of prompt processing or autoregressive generation

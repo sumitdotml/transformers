@@ -30,8 +30,7 @@ class RoPE(nn.Module):
         """
         super().__init__()
         if d_model % 2 != 0:
-            raise ValueError(f"Feature dimension {
-                             d_model} must be even for RoPE.")
+            raise ValueError(f"Feature dimension {d_model} must be even for RoPE.")
         self.d_model = d_model
         self.max_seq_len = max_seq_len
         self.base = base
@@ -104,8 +103,7 @@ class RoPE(nn.Module):
         # ensuring positions are in bounds
         if offset < 0 or offset + seq_len > self.max_seq_len:
             raise ValueError(
-                f"Positions {offset}:{
-                    offset+seq_len} out of bounds for max_seq_len {self.max_seq_len}"
+                f"Positions {offset}:{offset+seq_len} out of bounds for max_seq_len {self.max_seq_len}"
             )
 
         # moving cache to correct device if needed

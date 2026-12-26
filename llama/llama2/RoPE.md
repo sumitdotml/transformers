@@ -236,17 +236,19 @@ Return: Returns the tensor `x_rotated` with the same shape as `x`, but with posi
 <b>During Forward Pass (within Attention):</b>
 
 - Calculate the <a color="blue"><b>Q</b></a> and <a color="blue"><b>K</b></a> tensors.
-- Reshape them for multi-head attention ([batch, heads, seq_len, head_dim]).
+- Split them into heads ([batch, seq_len, heads, head_dim]), but do not transpose yet. RoPE reads dim 1 as the position axis, and after the transpose dim 1 would be the heads.
 - Determine the correct offset. For training or processing a whole prompt, offset = 0. For generation at step t using KV caching, offset = t (the length of the cache before adding the current token).
 - Apply the RoPE module:
 
 ```python
 # Assuming self.rope = RoPE(head_dim, max_seq_len, base)
-# q, k have shape [b, h, s, d]
+# q, k have shape [b, s, h, d], so dim 1 is the position axis
 # kv_cache_len is the length of sequence already processed (0 for prompt)
 q_rotated = self.rope(q, offset=kv_cache_len)
 k_rotated = self.rope(k, offset=kv_cache_len)
-# Now use q_rotated and k_rotated in the attention calculation
+# Now move the heads in front for the attention calculation: [b, s, h, d] -> [b, h, s, d]
+q_rotated = q_rotated.transpose(1, 2)
+k_rotated = k_rotated.transpose(1, 2)
 ```
 
 #
