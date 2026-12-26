@@ -163,33 +163,14 @@ def test_rolling_buffer_edge_cases():
             4,
         ), f"Expected shape (2,2,4,4), got {win_k2.shape}"
 
-        # With a total of 5 tokens (3 from k1, 2 from k2) and buffer size 4,
-        # we should have the LAST 4 tokens in the window
-
-        # For RollingBufferCache, the main validation is checking the window has expected shape
-        print(f"Passed {case} basic shape test")
-
-        # If we want to test exact content, we'd need to mock the circular buffer indices
-        # But that couples us too tightly to implementation details
-        # Instead, let's check basic properties that must hold:
-
-        # 1. All values in window should be either from k1 or k2 or zeros (not random)
-        # 2. Window should have correct shape (already verified)
-        # 3. Window sum matches expectation based on our test data
-
-        # For zeros and ones, all values should be the expected constant
-        if case == "zeros":
-            assert (win_k2 == 0).all(), "All values should be zeros"
-        elif case == "ones":
-            assert (win_k2 == 1).all(), "All values should be ones"
-
-        # For alternating and extreme, just check shape and consistency
-        # Complete validation would require detailed knowledge of buffer indices
+        # 5 tokens went in and 4 fit, so the window is the last 4 in the order they came
+        assert torch.equal(win_k2, torch.cat([k1, k2], dim=2)[:, :, -4:])
+        assert torch.equal(win_v2, torch.cat([v1, v2], dim=2)[:, :, -4:])
         print(f"Passed {case} case")
 
 
 def test_varying_sequence_lengths():
-    """Tests batch items with different sequence lengths"""
+    """The cache stores padded slots as they are. Hiding them is the job of the mask."""
     print("\n===== Variable Length Sequences =====")
 
     cache = RollingBufferCache(buffer_size=5, kv_dim=4)
@@ -224,46 +205,18 @@ def test_varying_sequence_lengths():
     print_named_tensor("cache.k_cache", cache.k_cache)
     print_named_tensor("Returned window k", win_k)
 
-    # In RollingBufferCache.update(), the window_size is min(current_seq_len, buffer_size)
-    # But the actual content includes zeros for batch items with shorter seqlens
-    print("\nValidating cached tokens for each batch item:")
-    for i, sl in enumerate(seq_lens):
-        # Check window shape - should be same for all batch items
-        assert win_k.shape[2] == min(
-            max_len, cache.buffer_size
-        ), f"Window size should be {min(max_len, cache.buffer_size)}, got {win_k.shape[2]}"
-
-        # Verify non-zero content - we need to check carefully because some positions
-        # might have small values that aren't exactly zero
-        non_zeros = torch.count_nonzero(torch.abs(win_k[i]) > 1e-6)
-        actual_non_zero_tokens = non_zeros / (num_heads * head_dim)
-        expected_non_zero_tokens = min(sl, cache.buffer_size)
-
-        print(
-            f"Batch {i}: has {actual_non_zero_tokens} non-zero tokens (expected ~{expected_non_zero_tokens})"
-        )
-
-        # We check approximately because our real-valued tensors might have some small values
-        # Also each batch might have different patterns of exactly-zero values
-        assert (
-            actual_non_zero_tokens >= expected_non_zero_tokens - 0.5
-        ), f"Batch {i}: Not enough non-zero tokens ({actual_non_zero_tokens} vs {expected_non_zero_tokens})"
+    assert torch.equal(win_k, k_masked)
+    assert torch.equal(win_v, v_masked)
 
     # Now test a second update to see how rolling works with varying seqlens
     k2, v2 = generate_realistic_kv(batch_size, num_heads, 2, head_dim, offset=max_len)
-    # Extend seqlens
-    new_seqlens = [sl + 2 for sl in seq_lens]
     win_k2, win_v2 = cache.update(k2, v2, current_seq_len=max_len + 2)
 
     print("\nAfter second update (extending all sequences by 2):")
     print_named_tensor("Returned window k2", win_k2)
 
-    # Verify window size matches min(total_len, buffer_size)
-    assert win_k2.shape[2] == min(
-        max_len + 2, cache.buffer_size
-    ), f"Expected window size {min(max_len+2, cache.buffer_size)}, got {win_k2.shape[2]}"
-
-    print("\nVerified variable sequence length handling")
+    assert torch.equal(win_k2, torch.cat([k_masked, k2], dim=2)[:, :, -5:])
+    assert torch.equal(win_v2, torch.cat([v_masked, v2], dim=2)[:, :, -5:])
 
 
 def test_attention_mask_edge_cases():
@@ -288,52 +241,20 @@ def test_attention_mask_edge_cases():
         )
         print_named_tensor(f"Mask for {case_type}", mask)
 
-        # Use safe comparisons (checking for very large negative values instead of exact -inf)
-        is_neg_inf = lambda x: x < -1e5
-        is_valid = lambda x: x > -1.0  # Valid attention positions are usually 0
-
-        if case_type == "lower_triangular":
-            for i in range(q_len):
-                # Check valid positions (causal mask)
-                valid_positions = mask[0, 0, i, : i + 1]
-                assert all(
-                    is_valid(x.item()) for x in valid_positions
-                ), f"Row {i} should have valid positions up to {i}"
-
-                # Check masked future positions
-                if i < kv_len - 1:
-                    masked_positions = mask[0, 0, i, i + 1 :]
-                    assert all(
-                        is_neg_inf(x.item()) for x in masked_positions
-                    ), f"Row {i} should have masked future positions"
-
-        elif case_type == "full_window":
-            # In full window, everything should be valid
-            for i in range(q_len):
-                for j in range(kv_len):
-                    assert is_valid(
-                        mask[0, 0, i, j].item()
-                    ), f"Position ({i},{j}) should be valid in full window"
-
-        elif case_type in ["partial_window", "sliding_window"]:
-            # Just verify some key properties rather than exact patterns
-            # 1. No position attends to the future (causal)
-            # 2. Earlier positions have fewer valid attention scores
-            valid_count_per_row = [
-                torch.sum(mask[0, 0, i] > -1.0).item() for i in range(q_len)
-            ]
-            print(f"Valid positions per query: {valid_count_per_row}")
-
-            # Check that later positions (closer to the present) see more context
-            if q_len > 1:
-                assert (
-                    valid_count_per_row[-1] >= valid_count_per_row[0]
-                ), "Later positions should see more context"
+        # a query sees a key if the key is not later and is less than 4 positions back
+        for i in range(q_len):
+            for j in range(kv_len):
+                q_position = offset + i
+                k_position = offset + q_len - kv_len + j
+                visible = 0 <= q_position - k_position < 4
+                expected = 0.0 if visible else float("-inf")
+                assert (mask[:, 0, i, j] == expected).all()
 
         print(f"Passed {case_type} case")
 
 
 def test_rope_interaction():
+    """Each slot of the cache holds the key of the right token, rotated by its position."""
     print("\n===== RoPE Position Validation =====")
     gqa = GroupedQueryAttention(
         d_model=16,
@@ -347,7 +268,7 @@ def test_rope_interaction():
     # We'll use the GQA's own cache rather than passing an external one
     # This ensures the cache is properly initialized
     chunks = [(3, 0), (1, 3), (1, 4), (2, 5)]
-    positions = []
+    inputs = []
 
     # Process each chunk
     for seq_len, offset in chunks:
@@ -357,27 +278,18 @@ def test_rope_interaction():
         # Call without passing past_key_value - GQA will use its internal cache
         output, (k_cache, v_cache) = gqa(x, offset=offset)
 
-        # Track positions for verification
-        positions.extend(range(offset, offset + seq_len))
+        inputs.append(x)
 
         # Print cache shape for debugging
         print(f"Cache size after offset {offset}: {k_cache.shape}")
 
-    # Verify the final positions in the cache
-    expected_last_positions = sorted(positions)[
-        -4:
-    ]  # Last 4 positions should be in cache
-    print(f"Expected last positions in cache: {expected_last_positions}")
-    print(f"Total tokens processed: {positions[-1] + 1}")
+    # rotating all 7 keys in one go, to compare with the ones that went in chunk by chunk
+    k = gqa.wk(torch.cat(inputs, dim=1)).view(1, 7, 2, 4)
+    k = gqa.apply_rope(k).transpose(1, 2)  # [batch, num_kv_heads, seq_len, head_dim]
 
-    # For a physical buffer of size 4, with positions [0,1,2,3,4,5,6] processed,
-    # we expect positions [3,4,5,6] to be in the final cache
-    assert (
-        k_cache.shape[2] == 4
-    ), f"Expected cache window size 4, got {k_cache.shape[2]}"
-    assert (
-        expected_last_positions[-1] == 6
-    ), f"Expected last position 6, got {expected_last_positions[-1]}"
+    # positions 3-6 are the last 4, and position p sits in slot p % 4
+    for position in [3, 4, 5, 6]:
+        assert torch.allclose(k_cache[:, :, position % 4], k[:, :, position])
 
     print("RoPE position test passed: Sliding window maintained correct positions")
 
@@ -400,7 +312,7 @@ def test_rolling_buffer_cache():
     print_named_tensor("k_cache after 1st update", cache.k_cache)
     print_named_tensor("k_window after 1st update", k_window)
     print_named_tensor("v_window after 1st update", v_window)
-    assert k_window.shape == (BATCH_SIZE, NUM_KV_HEADS, 1, kv_dim)
+    assert torch.equal(k_window, k_new)
 
     # Scenario 2: More single token updates to show rolling
     print("\n--- Scenario 2: Multiple single token updates (rolling) ---")
@@ -415,7 +327,7 @@ def test_rolling_buffer_cache():
         f"k_cache after token 2 (cache size {SLIDING_WINDOW})", cache.k_cache
     )
     print_named_tensor("k_window after token 2", k_window2)  # Should contain token 1, 2
-    assert k_window2.shape == (BATCH_SIZE, NUM_KV_HEADS, min(2, SLIDING_WINDOW), kv_dim)
+    assert torch.equal(k_window2, torch.cat([k_new, k_new2], dim=2))
 
     # Token 3
     k_new3, v_new3 = generate_realistic_kv(
@@ -430,7 +342,7 @@ def test_rolling_buffer_cache():
     print_named_tensor(
         "k_window after token 3", k_window3
     )  # Should contain token 1, 2, 3 (if SLIDING_WINDOW >=3)
-    assert k_window3.shape == (BATCH_SIZE, NUM_KV_HEADS, min(3, SLIDING_WINDOW), kv_dim)
+    assert torch.equal(k_window3, torch.cat([k_new, k_new2, k_new3], dim=2))
 
     # Token 4 (causes rolling if SLIDING_WINDOW = 3)
     k_new4, v_new4 = generate_realistic_kv(
@@ -447,7 +359,7 @@ def test_rolling_buffer_cache():
     print_named_tensor(
         "k_window after token 4", k_window4
     )  # If SW=3, should contain tokens 2,3,4
-    assert k_window4.shape == (BATCH_SIZE, NUM_KV_HEADS, SLIDING_WINDOW, kv_dim)
+    assert torch.equal(k_window4, torch.cat([k_new2, k_new3, k_new4], dim=2))
 
     # Scenario 3: Prefill with seq_len < buffer_size
     print("\n--- Scenario 3: Prefill (seq_len < buffer_size) ---")
@@ -465,7 +377,7 @@ def test_rolling_buffer_cache():
     )
     print_named_tensor("k_cache after small prefill", cache_prefill_small.k_cache)
     print_named_tensor("k_window after small prefill", k_window_ps)
-    assert k_window_ps.shape == (BATCH_SIZE, NUM_KV_HEADS, prefill_len_small, kv_dim)
+    assert torch.equal(k_window_ps, k_prefill_s)
 
     # Scenario 4: Prefill with seq_len == buffer_size
     print("\n--- Scenario 4: Prefill (seq_len == buffer_size) ---")
@@ -481,7 +393,7 @@ def test_rolling_buffer_cache():
     )
     print_named_tensor("k_cache after eq prefill", cache_prefill_eq.k_cache)
     print_named_tensor("k_window after eq prefill", k_window_peq)
-    assert k_window_peq.shape == (BATCH_SIZE, NUM_KV_HEADS, prefill_len_eq, kv_dim)
+    assert torch.equal(k_window_peq, k_prefill_eq)
 
     # Scenario 5: Prefill with seq_len > buffer_size
     print("\n--- Scenario 5: Prefill (seq_len > buffer_size) ---")
@@ -501,9 +413,14 @@ def test_rolling_buffer_cache():
     print_named_tensor(
         "k_window after large prefill", k_window_pl
     )  # Window should be SLIDING_WINDOW
-    assert k_window_pl.shape == (BATCH_SIZE, NUM_KV_HEADS, SLIDING_WINDOW, kv_dim)
+    assert torch.equal(k_window_pl, k_prefill_l[:, :, -SLIDING_WINDOW:])
 
     print("========== End Test: RollingBufferCache ==========")
+
+
+def visible_keys(mask):
+    """Turns the mask of the first batch item into rows of 1 (visible) and 0 (hidden)."""
+    return (mask[0, 0] == 0).int().tolist()
 
 
 def test_attention_mask():
@@ -518,7 +435,7 @@ def test_attention_mask():
         BATCH_SIZE, q_len1, kv_len1, offset1, device=DEVICE, dtype=DTYPE
     )
     print_named_tensor(f"Mask1 (q={q_len1}, kv={kv_len1}, off={offset1})", mask1)
-    # Expected: Lower triangular matrix (causal) of size (SW, SW)
+    assert visible_keys(mask1) == [[1, 0, 0], [1, 1, 0], [1, 1, 1]]
 
     # Scenario 2: Decode, q_len = 1, kv_len == SLIDING_WINDOW, offset > 0
     print("\n--- Scenario 2: Decode (q_len=1, kv_len=SW), offset > 0 ---")
@@ -527,7 +444,7 @@ def test_attention_mask():
         BATCH_SIZE, q_len2, kv_len2, offset2, device=DEVICE, dtype=DTYPE
     )
     print_named_tensor(f"Mask2 (q={q_len2}, kv={kv_len2}, off={offset2})", mask2)
-    # Expected: All zeros (attend to everything in kv_window) of size (1, SW)
+    assert visible_keys(mask2) == [[1, 1, 1]]
 
     # Scenario 3: Prefill, q_len < SLIDING_WINDOW, kv_len == q_len, offset = 0
     print("\n--- Scenario 3: Short Prefill (q_len=kv_len < SW), offset=0 ---")
@@ -537,41 +454,28 @@ def test_attention_mask():
         BATCH_SIZE, q_len3, kv_len3, offset3, device=DEVICE, dtype=DTYPE
     )
     print_named_tensor(f"Mask3 (q={q_len3}, kv={kv_len3}, off={offset3})", mask3)
-    # Expected: Lower triangular matrix of size (q_len3, q_len3)
+    assert visible_keys(mask3) == [[1, 0], [1, 1]]
 
-    # Scenario 4: SWA in action. q_len = SLIDING_WINDOW, kv_len = SLIDING_WINDOW.
-    # Query at offset SLIDING_WINDOW-1 should only see key 0. Query 0 sees none (if strict SWA for q0 from k_window).
-    # Let's test offset such that min_k_position becomes relevant
-    # Query absolute positions q_pos = offset + q_idx
-    # Key absolute positions k_pos_abs = (offset + q_len - kv_len) + k_idx
-    # min_k_abs_for_q = q_pos - SLIDING_WINDOW + 1
-    # Mask if k_pos_abs < min_k_abs_for_q OR k_pos_abs > q_pos
-    print(
-        "\n--- Scenario 4: SWA test (q_len=SW, kv_len=SW, offset chosen to show SWA) ---"
-    )
-    q_len4, kv_len4, offset4 = (
-        SLIDING_WINDOW,
-        SLIDING_WINDOW,
-        SLIDING_WINDOW * 2,
-    )  # Offset high enough
-    # For q_idx=0 (abs_pos=offset4): min_k_pos = offset4 - SW + 1
-    # For k_idx=0 (abs_pos=(offset4+SW-SW)+0 = offset4): This key should be visible to q_idx=0.
-    # For k_idx=SW-1 (abs_pos=offset4+SW-1): This key should be visible to q_idx=SW-1 (abs_pos=offset4+SW-1).
-    # The mask logic is complex, visual print is key.
+    # Scenario 4: a chunk after cached tokens. The first query still needs the SW - 1 tokens
+    # before it, so there are more keys than one query may see
+    print("\n--- Scenario 4: Chunk after cached tokens (kv_len > SW) ---")
+    q_len4 = SLIDING_WINDOW
+    kv_len4 = (SLIDING_WINDOW - 1) + q_len4
+    offset4 = SLIDING_WINDOW * 2
     mask4 = mask_generator.get_mask(
         BATCH_SIZE, q_len4, kv_len4, offset4, device=DEVICE, dtype=DTYPE
     )
     print_named_tensor(f"Mask4 SWA (q={q_len4}, kv={kv_len4}, off={offset4})", mask4)
+    assert visible_keys(mask4) == [[1, 1, 1, 0, 0], [0, 1, 1, 1, 0], [0, 0, 1, 1, 1]]
 
     # Scenario 5: With input_padding_mask
     print("\n--- Scenario 5: With input_padding_mask ---")
     q_len5, kv_len5, offset5 = SLIDING_WINDOW, SLIDING_WINDOW, 0
-    # Create a padding mask (1 for pad = -inf, 0 for attend = 0)
-    # Let's pad the last key token for all queries
+    # Create a padding mask (-inf for pad, 0 for attend) that hides the first key token
     padding_mask_val = torch.zeros(
         BATCH_SIZE, 1, q_len5, kv_len5, device=DEVICE, dtype=DTYPE
     )
-    padding_mask_val[:, :, :, -1] = float("-inf")  # Pad last K
+    padding_mask_val[:, :, :, 0] = float("-inf")
     print_named_tensor("Custom padding_mask_val", padding_mask_val)
     mask5 = mask_generator.get_mask(
         BATCH_SIZE,
@@ -585,7 +489,8 @@ def test_attention_mask():
     print_named_tensor(
         f"Mask5 with padding (q={q_len5}, kv={kv_len5}, off={offset5})", mask5
     )
-    # Expected: Mask1 combined with padding_mask_val (last column should be -inf)
+    # the padding token still sees itself, but no later token sees it
+    assert visible_keys(mask5) == [[1, 0, 0], [0, 1, 0], [0, 1, 1]]
 
     print("========== End Test: SlidingWindowMask ==========")
 
@@ -742,6 +647,7 @@ def test_gqa_forward_integration():
     )
     print_named_tensor("Output_s4 with padding", output_s4, print_values=False)
     print_named_tensor("k_cache with padding", k_cache_s4, print_values=False)
+    assert not output_s4.isnan().any()
 
     print("========== End Test: GroupedQueryAttention.forward (Integration) ==========")
 
