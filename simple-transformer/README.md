@@ -6,9 +6,8 @@ Multi-head attention and a padding mask, 2 building blocks from [Attention Is Al
 - `demo.py` runs self-attention on a small padded batch and prints the attention weights.
 - `padding_mask_practice.ipynb` is where I practiced building the padding mask step by step.
 
-I run these from this folder. The tests need `pytest`.
+I run the demo from this folder.
 
 ```bash
 python -m demo
-python -m pytest test_multi_head_attention.py
 ```
