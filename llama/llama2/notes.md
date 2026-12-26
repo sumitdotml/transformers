@@ -241,8 +241,8 @@ Let's take the following prompt:
     - The block processes only the new token, but with offset = 8 (length of prompt)
     - For every attention layer:
       - It computes Q, K, V only for the new token
-      - It concatenates K, V with the cached K, V from `layer_past_kv_cache`
       - RoPE applies positional encoding for position 8
+      - It concatenates K, V with the cached K, V from `layer_past_kv_cache`
       - The new token attends to itself and all previous tokens (0-7) using the cache. Its mask is a single row of 1s, because no later token exists yet
       - Each layer updates its cache and returns current_kv_cache
 - The model returns:
