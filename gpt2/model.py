@@ -1,6 +1,6 @@
 import torch
 import torch.nn as nn
-from transformers import GPT2Tokenizer  # , GPT2Config
+from transformers import GPT2Tokenizer
 
 # using the full name, since "gpt2" would match this folder when run from the repo root
 tokenizer = GPT2Tokenizer.from_pretrained("openai-community/gpt2")
@@ -186,25 +186,15 @@ class TransformerBlock(nn.Module):
         self.ff = FeedForward(config["embed_dim"])
 
     def forward(self, x):
-        # print(f"    Input to LN1 shape: {x.shape}")
         ln1_out = self.layer_norm1(x)
-        # print(f"    Output of LN1 shape: {ln1_out.shape}")
         mha_out = self.mha(ln1_out)
-        # print(f"    Output of MHA shape: {mha_out.shape}")
         mha_out_dropout = self.dropout_after_mha(mha_out)
-        # print(f"    Output of MHA Dropout shape: {mha_out_dropout.shape}")
         residual1 = x + mha_out_dropout
-        # print(f"    Shape after 1st Residual Add: {residual1.shape}")
 
-        # print(f"    Input to LN2 shape: {residual1.shape}")
         ln2_out = self.layer_norm2(residual1)
-        # print(f"    Output of LN2 shape: {ln2_out.shape}")
         ffn_out = self.ff(ln2_out)
-        # print(f"    Output of FFN shape: {ffn_out.shape}")
         ffn_out_dropout = self.dropout_after_ffn(ffn_out)
-        # print(f"    Output of FFN Dropout shape: {ffn_out_dropout.shape}")
         residual2 = residual1 + ffn_out_dropout
-        # print(f"    Shape after 2nd Residual Add (Block Output): {residual2.shape}")
         return residual2
 
 
@@ -225,10 +215,6 @@ class GPT2(nn.Module):
             [TransformerBlock(config) for _ in range(config["n_layer"])]
         )
 
-        # Sequential provides a more efficient way to apply multiple layers. so I'll keep it here for now.
-        # self.blocks = nn.Sequential(
-        #     *[TransformerBlock(config) for _ in range(config["n_layer"])]
-        # )
         self.final_layer_norm = LayerNorm(config["embed_dim"])
         self.projection = nn.Linear(
             config["embed_dim"], config["vocab_size"], bias=False
@@ -253,35 +239,26 @@ class GPT2(nn.Module):
 
         # 1. Token Embeddings
         token_embed_out = self.token_embed(x)
-        # print(f"      Token Embeddings shape: {token_embed_out.shape}")
 
         # 2. Positional Embeddings
         position_ids = torch.arange(seq_len, device=device).unsqueeze(0)
         pos_encoding_out = self.pos_encoding(position_ids)
-        # print(f"      Position IDs shape: {position_ids.shape}")
-        # print(f"      Positional Embeddings shape: {pos_encoding_out.shape}")
 
         # 3. Combining Token Embeddings and Positional Embeddings & Dropout
         embeddings = token_embed_out + pos_encoding_out
-        # print(f"      Combined Embeddings shape: {embeddings.shape}")
         embeddings_w_dropout_out = self.embeddings_dropout(embeddings)
-        # print(f"      Embeddings after Dropout shape: {embeddings_w_dropout_out.shape}")
 
         # 4. Transformer Blocks
         transformer_block_input = embeddings_w_dropout_out
-        for i, block in enumerate(self.blocks):
-            # print(f"    Entering Transformer Block {i+1}/{self.config['n_layer']}")
+        for block in self.blocks:
             transformer_block_input = block(transformer_block_input)
-            # print(f"    Output of Transformer Block {i+1} shape: {transformer_block_input.shape}")
         transformer_output = transformer_block_input  # Output of the last block
 
         # 5. Final Layer Norm
         layer_norm_out = self.final_layer_norm(transformer_output)
-        # print(f"      Final LayerNorm Output shape: {layer_norm_out.shape}")
 
         # 6. Projection to Logits
         projection_aka_logits = self.projection(layer_norm_out)
-        # print(f"      Projection (Logits) shape: {projection_aka_logits.shape}")
 
         return projection_aka_logits
 
