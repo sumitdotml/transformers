@@ -47,8 +47,12 @@ def generate_tokens(window_size: int = 4):
     return initial_cache
 
 
-if __name__ == "__main__":
+def main():
     print(tokens)
     initial_cache = cache_initial_tokens()
     print(initial_cache)
     print(generate_tokens())
+
+
+if __name__ == "__main__":
+    main()
