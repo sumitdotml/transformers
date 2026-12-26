@@ -2,9 +2,9 @@
 
 ## Introduction
 
-In the realm of Transformer architectures, effectively encoding positional information is crucial for understanding sequence order. While the original Transformer used additive sinusoidal positional embeddings, newer models like Llama 2 employ <a color="blue"><b>Rotary Positional Embedding (RoPE)</b></a>.
+In the realm of Transformer architectures, effectively encoding positional information is crucial for understanding sequence order. While the original Transformer used additive sinusoidal positional embeddings, newer models like Llama 2 employ Rotary Positional Embedding (RoPE).
 
-RoPE offers a different approach: instead of adding positional vectors to token embeddings, it rotates parts of the <a color="blue"><b>Query (Q)</b></a> and <a color="blue"><b>Key (K)</b></a> vectors based on their absolute position before the attention calculation. The magic lies in the property that the dot product between a <a color="blue"><b>Query (Q)</b></a> rotated by position m and a <a color="blue"><b>Key (K)</b></a> rotated by position n inherently depends only on their original content and their relative position (m-n). This directly injects relative positional awareness into the self-attention mechanism, often leading to better performance and improved length extrapolation.
+RoPE offers a different approach: instead of adding positional vectors to token embeddings, it rotates parts of the Query (Q) and Key (K) vectors based on their absolute position before the attention calculation. The magic lies in the property that the dot product between a Query (Q) rotated by position m and a Key (K) rotated by position n inherently depends only on their original content and their relative position (m-n). This directly injects relative positional awareness into the self-attention mechanism, often leading to better performance and improved length extrapolation.
 
 I try to dissect a PyTorch implementation of the RoPE module, explaining its components and how they work together to achieve this rotational encoding in my [model.py](./model.py) file. All the code snippets below are from that file.
 
@@ -63,7 +63,7 @@ The core logic is encapsulated within a class `RoPE` that inherits from `torch.n
 <b>Explanation:</b>
 
 - `super().__init__()`: Standard PyTorch practice to initialize the parent nn.Module.
-- Parameter Validation: It checks if `d_model` (the dimension RoPE operates on, typically the `head_dim` of <a color="blue"><b>Q</b></a> and <a color="blue"><b>K</b></a> vectors) is even. This is mandatory because RoPE works by pairing up dimensions ((0, 1), (2, 3), etc.).
+- Parameter Validation: It checks if `d_model` (the dimension RoPE operates on, typically the `head_dim` of Q and K vectors) is even. This is mandatory because RoPE works by pairing up dimensions ((0, 1), (2, 3), etc.).
 - Storing Parameters: It stores `d_model`, `max_seq_len`, and `base` as instance attributes for later use.
 - `self.d = d_model // 2`: Calculates half the dimension, which corresponds to the number of pairs and the size of the frequency vectors needed for each position.
 - Triggering Precomputation: It calls the static method `RoPEFrequencyCache`. This method calculates the cosine and sine values needed for rotation for all positions up to `max_seq_len` and all dimension pairs.
@@ -152,7 +152,7 @@ The core logic is encapsulated within a class `RoPE` that inherits from `torch.n
         return x_rotated
 ```
 
-<b>Purpose:</b> This static method applies the actual RoPE rotation to an input tensor x (which could be <a color="blue"><b>Q</b></a> or <a color="blue"><b>K</b></a>) using the precomputed cos and sin values for the relevant positions.
+<b>Purpose:</b> This static method applies the actual RoPE rotation to an input tensor x (which could be Q or K) using the precomputed cos and sin values for the relevant positions.
 
 <b>Explanation:</b>
 
@@ -213,7 +213,7 @@ Return: Returns the tensor `x_rotated` with the same shape as `x`, but with posi
 
 - Input Arguments:
 
-  - `x`: The input tensor (e.g., <a color="blue"><b>Q</b></a> or <a color="blue"><b>K</b></a> after projection and reshaping for multi-head attention). Expected shape like [batch, seq_len, ..., d_model].
+  - `x`: The input tensor (e.g., Q or K after projection and reshaping for multi-head attention). Expected shape like [batch, seq_len, ..., d_model].
   - `offset`: Crucially, this integer indicates the starting absolute position in the sequence for the input tensor x. It defaults to 0.
 - `seq_len = x.shape[1]`: Determines the length of the current input sequence from the tensor shape.
 - Bounds Check: Validates that the requested absolute positions (`offset` to `offset + seq_len - 1`) are within the range for which frequencies were precomputed (`max_seq_len`). This prevents errors if trying to process sequences longer than anticipated or with invalid offsets.
@@ -235,7 +235,7 @@ Return: Returns the tensor `x_rotated` with the same shape as `x`, but with posi
 
 <b>During Forward Pass (within Attention):</b>
 
-- Calculate the <a color="blue"><b>Q</b></a> and <a color="blue"><b>K</b></a> tensors.
+- Calculate the Q and K tensors.
 - Split them into heads ([batch, seq_len, heads, head_dim]), but do not transpose yet. RoPE reads dim 1 as the position axis, and after the transpose dim 1 would be the heads.
 - Determine the correct offset. For training or processing a whole prompt, offset = 0. For generation at step t using KV caching, offset = t (the length of the cache before adding the current token).
 - Apply the RoPE module:

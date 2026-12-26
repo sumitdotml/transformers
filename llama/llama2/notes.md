@@ -50,55 +50,55 @@ current_key_value = (k, v,)
 
 A. `cache_k, cache_v = past_key_value if ...:`
 
-- What it does: This line unpacks the `past_key_value` tuple. This tuple is an input to the `forward` function and contains the <b><a style="color: green;">Key</a></b> and <b><a style="color: yellow;">Value</a></b> tensors calculated and accumulated from all previous generation steps.
+- What it does: This line unpacks the `past_key_value` tuple. This tuple is an input to the `forward` function and contains the Key and Value tensors calculated and accumulated from all previous generation steps.
 - When is `past_key_value` NOT `None`? During autoregressive generation, after the very first step (processing the initial prompt), the model will pass the calculated `k` and `v` from step `t` as the `past_key_value` for step `t+1`.
 - When IS `past_key_value` `None`? Only during the very first pass, typically when processing the initial prompt. In this case, `cache_k` and `cache_v` are set to `None`, indicating there's no history yet.
 
 B. `if cache_k is not None:`
 
-- What it does: This condition checks if we are in a generation step after the initial prompt processing. If `cache_k` exists, it means we have a history of <b><a style="color: green;">keys</a></b> (and <b><a style="color: yellow;">values</a></b>) from previous tokens.
+- What it does: This condition checks if we are in a generation step after the initial prompt processing. If `cache_k` exists, it means we have a history of keys (and values) from previous tokens.
 - Why check? We only need to concatenate if there's something to concatenate with.
 
 C. `k = torch.cat([cache_k, k], dim=2) and v = torch.cat([cache_v, v], dim=2):`
 
-- What it does: This is the core caching operation. It takes the tensors from the cache (`cache_k`, `cache_v`) and concatenates them with the current step's <b><a style="color: green;">key</a></b> and <b><a style="color: yellow;">value</a></b> tensors (`k`, `v`) along dim=2.
-- Dimension 2: Remember the shapes: `[batch, num_kv_heads, seq_len, head_dim]`. Dimension 2 is the sequence length dimension. Concatenating here means appending the current token's <b><a style="color: green;">K</a></b> and <b><a style="color: yellow;">V</a></b> state(s) to the end of the sequence history.
+- What it does: This is the core caching operation. It takes the tensors from the cache (`cache_k`, `cache_v`) and concatenates them with the current step's key and value tensors (`k`, `v`) along dim=2.
+- Dimension 2: Remember the shapes: `[batch, num_kv_heads, seq_len, head_dim]`. Dimension 2 is the sequence length dimension. Concatenating here means appending the current token's K and V state(s) to the end of the sequence history.
 - Inputs to `torch.cat`:
-  - `cache_k/cache_v`: These contain the <b><a style="color: green;">K</a></b> and <b><a style="color: yellow;">V</a></b> states for tokens at positions 0 to offset - 1. Shape: `[b, G, seq_len_cache, d]`.
-  - `k/v`: These are the <b><a style="color: green;">K</a></b> and <b><a style="color: yellow;">V</a></b>    states for the current token(s) we just processed (positions offset to offset + seq_len_curr - 1). Shape: `[b, G, seq_len_curr, d]`.
+  - `cache_k/cache_v`: These contain the K and V states for tokens at positions 0 to offset - 1. Shape: `[b, G, seq_len_cache, d]`.
+  - `k/v`: These are the K and V    states for the current token(s) we just processed (positions offset to offset + seq_len_curr - 1). Shape: `[b, G, seq_len_curr, d]`.
 - Output: The `k` and `v` variables are updated in-place (conceptually) to hold the combined history + current states. Their sequence length dimension (`dim=2`) grows. Shape: `[b, G, seq_len_total, d]`.
 
 D. `current_key_value = (k, v,)`
 
-- What it does: This simply packages the potentially updated <b><a style="color: green;">k</a></b> and <b><a style="color: yellow;">v</a></b> tensors (which now contain the full sequence history up to the current step) into a tuple.
+- What it does: This simply packages the potentially updated k and v tensors (which now contain the full sequence history up to the current step) into a tuple.
 - Why? This tuple will be returned by the `forward` function and passed back in as the `past_key_value` argument for the next generation step. This is how the history is maintained across steps.
 
 
 ### Why Cache K and V for Past Tokens?
 
-Let's consider generating token at position `t`. The attention mechanism needs the <b><a style="color: red;">Query</a></b> `Q_t` (based on the token at `t-1`) to compare against the <b><a style="color: green;">Keys</a></b> `K_0, K_1, ..., K_{t-1}, K_t` and aggregate the <b><a style="color: yellow;">Values</a></b> `V_0, V_1, ..., V_{t-1}, V_t`.
+Let's consider generating token at position `t`. The attention mechanism needs the Query `Q_t` (based on the token at `t-1`) to compare against the Keys `K_0, K_1, ..., K_{t-1}, K_t` and aggregate the Values `V_0, V_1, ..., V_{t-1}, V_t`.
 The key insight is: The calculated `K_p` and `V_p` for a token at a past position `p` (where `p < t`) will always be the same, no matter what token `t` we are currently generating. They only depend on the original token at position `p` and the fixed model weights (`W_k`, `W_v`, `RoPE` frequencies for position `p`).
 Therefore, recalculating `K_0...K_{t-1}` and `V_0...V_{t-1}` at every step `t` is redundant and computationally expensive.
 
 ### What Does the Cache Store?
 
-The cache stores the complete <b><a style="color: green;">K</a></b> and <b><a style="color: yellow;">V</a></b> tensors for all the tokens processed so far.
+The cache stores the complete K and V tensors for all the tokens processed so far.
 Let's look at the shape again: `[batch, num_kv_heads, seq_len, head_dim]`
-This tensor holds `num_kv_heads` different <b><a style="color: green;">Key</a></b> (or <b><a style="color: yellow;">Value</a></b>) vectors, each of dimension `head_dim`, for each of the `seq_len` tokens in the sequence history.
+This tensor holds `num_kv_heads` different Key (or Value) vectors, each of dimension `head_dim`, for each of the `seq_len` tokens in the sequence history.
 
 ### Why Concatenate Along dim=2 (i.e. the Sequence Length)?
 
 _A detailed code visualization of the cache concatenation and why it is done along `dim=2` is available in the [kv_cache_practice.ipynb](./practice_notebooks/kv_cache_practice.ipynb) file. I am a learner who understands things clearly only when I see them in action, so this code was really helpful for me._
 
-When we process the new token(s) at the current step (let's say `seq_len_curr` new tokens starting at `offset`), we calculate their <b><a style="color: green;">K</a></b> and <b><a style="color: yellow;">V</a></b> vectors (shape `[b, G, seq_len_curr, d]`).
-The cache `(cache_k, cache_v)` holds the <b><a style="color: green;">K</a></b>/<b><a style="color: yellow;">V</a></b> vectors for the previous `seq_len_cache` tokens (shape `[b, G, seq_len_cache, d]`).
-We need to combine these so that the attention mechanism can access the <b><a style="color: green;">K</a></b>/<b><a style="color: yellow;">V</a></b> vectors for the entire sequence (past + current).
-Think of the sequence length dimension (dim=2) as representing the timeline of tokens. We are adding the new tokens' <b><a style="color: green;">K</a></b>/<b><a style="color: yellow;">V</a></b> information to the end of the timeline history stored in the cache.
-`torch.cat([cache_k, k], dim=2)` literally takes the block of historical <b><a style="color: green;">K</a></b>/<b><a style="color: yellow;">V</a></b> vectors and appends the block of current <b><a style="color: green;">K</a></b>/<b><a style="color: yellow;">V</a></b> vectors along the dimension that represents the sequence of tokens.
+When we process the new token(s) at the current step (let's say `seq_len_curr` new tokens starting at `offset`), we calculate their K and V vectors (shape `[b, G, seq_len_curr, d]`).
+The cache `(cache_k, cache_v)` holds the K/V vectors for the previous `seq_len_cache` tokens (shape `[b, G, seq_len_cache, d]`).
+We need to combine these so that the attention mechanism can access the K/V vectors for the entire sequence (past + current).
+Think of the sequence length dimension (dim=2) as representing the timeline of tokens. We are adding the new tokens' K/V information to the end of the timeline history stored in the cache.
+`torch.cat([cache_k, k], dim=2)` literally takes the block of historical K/V vectors and appends the block of current K/V vectors along the dimension that represents the sequence of tokens.
 
-<b><a style="color: skyblue;">Why not other dimensions?</a></b>
-- `dim=1` (Heads): Concatenating here would mean we are adding more <b><a style="color: green;">K</a></b>/<b><a style="color: yellow;">V</a></b> heads, which isn't happening. The number of heads is fixed.
-- `dim=3` (Head Dim/Features): Concatenating here would mean we are making the feature vector for each token longer. This doesn't make sense; the <b><a style="color: green;">K</a></b>/<b><a style="color: yellow;">V</a></b> vectors for past tokens are already computed and have the correct head_dim. Caching saves recalculating those vectors, not changing their dimensionality.
+Why not other dimensions?
+- `dim=1` (Heads): Concatenating here would mean we are adding more K/V heads, which isn't happening. The number of heads is fixed.
+- `dim=3` (Head Dim/Features): Concatenating here would mean we are making the feature vector for each token longer. This doesn't make sense; the K/V vectors for past tokens are already computed and have the correct head_dim. Caching saves recalculating those vectors, not changing their dimensionality.
 
 #
 
@@ -110,7 +110,7 @@ Think of the sequence length dimension (dim=2) as representing the timeline of t
 
 ### `t` (Time Step)
 
-`t` functions as a counter for the discrete steps or actions taken during the autoregressive generation process. Each step `t` involves taking the output from step `t-1`, feeding it back as input, performing a forward pass (calculating <b><a style="color: red;">Q</a></b>, <b><a style="color: green;">K</a></b>, <b><a style="color: yellow;">V</a></b>, attending, predicting), and generating the next token. It tracks the progression of the generation loop itself.
+`t` functions as a counter for the discrete steps or actions taken during the autoregressive generation process. Each step `t` involves taking the output from step `t-1`, feeding it back as input, performing a forward pass (calculating Q, K, V, attending, predicting), and generating the next token. It tracks the progression of the generation loop itself.
 
 In essence:
 - p tells me <b><i>WHERE</i></b> a token is (its address in the sequence, limited by `max_seq_len`).
@@ -120,18 +120,18 @@ In essence:
 This distinction is why `K_p` and `V_p` make sense (properties tied to a fixed location `p`) and `Q_t` makes sense (the query formulated at a specific step `t` in the generation process).
 
 
-### Why is the <b><a style="color: red;">Query</a></b> tied to `t`?
+### Why is the Query tied to `t`?
 
-- The <b><a style="color: red;">Query</a></b>'s job is to ask: "Based on everything I've seen up to now (time `t-1`), what should I pay attention to in order to predict the next token (the one for position `p=t`)?"
+- The Query's job is to ask: "Based on everything I've seen up to now (time `t-1`), what should I pay attention to in order to predict the next token (the one for position `p=t`)?"
 - The "up to now" perspective is defined by the last token processed, which is the one at position `p = t-1`.
-- The <b><a style="color: red;">Query</a></b> vector is calculated based on the hidden state resulting from processing the token at `p = t-1`. It's inherently dynamic because the perspective (the last token seen) changes at each time step.
+- The Query vector is calculated based on the hidden state resulting from processing the token at `p = t-1`. It's inherently dynamic because the perspective (the last token seen) changes at each time step.
 - Therefore, `Q_t` represents the query formulated during time step `t` based on the state after processing token `t-1`.
 
 
-### Why are the <b><a style="color: green;">Key</a></b> and <b><a style="color: yellow;">Value</a></b> vectors tied to `p`?
+### Why are the Key and Value vectors tied to `p`?
 
-- The <b><a style="color: green;">Key</a></b> and <b><a style="color: yellow;">Value</a></b> vectors represent the properties (K) and content (V) of the token located specifically at position `p`.
-- Once the token at position `p` is processed, its corresponding <b><a style="color: green;">Key</a></b> vector `K_p` (content via `W_k` + position via `RoPE(offset=p)`) and <b><a style="color: yellow;">Value</a></b> vector `V_p` (content via `W_v`) are fixed. They don't change just because we are later generating a token at time step `t=p+10`.
+- The Key and Value vectors represent the properties (K) and content (V) of the token located specifically at position `p`.
+- Once the token at position `p` is processed, its corresponding Key vector `K_p` (content via `W_k` + position via `RoPE(offset=p)`) and Value vector `V_p` (content via `W_v`) are fixed. They don't change just because we are later generating a token at time step `t=p+10`.
 - `K_p` answers the question: "What are the queryable properties of the token at position `p`?"
 - `V_p` answers the question: "What information does the token at position `p` hold?"
 - These properties are tied to the location (`p`) within the sequence, not the time (`t`) they are being accessed.
@@ -197,11 +197,11 @@ These two stages are computationally different.
 
 <b>How is this "context" efficiently managed?</b>
 
-Instead of re-calculating attention over the entire sequence (prompt + generated words) every single time a new word is generated (which would be very slow), transformers use a mechanism called a <b><a style="color: skyblue;">KV Cache</a></b>.
+Instead of re-calculating attention over the entire sequence (prompt + generated words) every single time a new word is generated (which would be very slow), transformers use a mechanism called a KV Cache.
 
-- During prompt processing (Stage 1), the model calculates internal states (called <b><a style="color: green;">Key</a></b> 'K' and <b><a style="color: yellow;">Value</a></b> 'V' tensors) for each layer's attention mechanism based on the prompt. These <b><a style="color: green;">K</a></b>/<b><a style="color: yellow;">V</a></b> tensors represent the processed context of the prompt.
-- This calculated <b><a style="color: green;">K</a></b>/<b><a style="color: yellow;">V</a></b> context is stored (cached). We see this cache referred to as `past_key_values` in the code.
-- During generation (Stage 2), when processing the next single word, the model calculates <b><a style="color: green;">K</a></b>/<b><a style="color: yellow;">V</a></b> only for that new word. It then combines (concatenates) these new <b><a style="color: green;">K</a></b>/<b><a style="color: yellow;">V</a></b> values with the cached <b><a style="color: green;">K</a></b>/<b><a style="color: yellow;">V</a></b> values from all previous steps. This allows the attention mechanism to "see" the full context without reprocessing everything.
+- During prompt processing (Stage 1), the model calculates internal states (called Key 'K' and Value 'V' tensors) for each layer's attention mechanism based on the prompt. These K/V tensors represent the processed context of the prompt.
+- This calculated K/V context is stored (cached). We see this cache referred to as `past_key_values` in the code.
+- During generation (Stage 2), when processing the next single word, the model calculates K/V only for that new word. It then combines (concatenates) these new K/V values with the cached K/V values from all previous steps. This allows the attention mechanism to "see" the full context without reprocessing everything.
 
 
 ### Example Walkthrough:
