@@ -1,0 +1,12 @@
+[project]
+name = "transformers-from-scratch"
+version = "0.1.0"
+description = "My attempt at trying to implement as many transformer architectures as I can"
+requires-python = ">=3.14"
+dependencies = [
+    "ipykernel>=7.4.0",
+    "matplotlib>=3.11.2",
+    "numpy>=2.5.5",
+    "torch>=2.16.0",
+    "transformers>=5.27.1",
+]

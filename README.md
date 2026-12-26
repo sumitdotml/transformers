@@ -28,3 +28,11 @@ __Notations__
 | Gemma-2 | Google | ❌ |
 | Gemma-3 | Google | ❌ |
 | [Command-A](https://cohere.com/research/papers/command-a-technical-report.pdf) | Cohere | ❌ |
+
+I use [uv](https://docs.astral.sh/uv/) with Python 3.14. I run the scripts from inside each model's folder.
+
+```bash
+uv sync
+cd mistral-7b-v0.1
+uv run python -m scripts.validate_rope
+```

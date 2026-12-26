@@ -1,6 +1,0 @@
-torch
-numpy
-ipykernel
-transformers
-matplotlib
-pytest
