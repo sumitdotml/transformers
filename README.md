@@ -14,7 +14,7 @@ __Notations__
 
 | Model | Organization | Status |
 |-------|-------------|---------|
-| [Multi-head attention](./simple-transformer) | Google | ✅ |
+| [Transformer (2017)](./simple-transformer) | Google | ⏳ |
 | [GPT-2](./gpt2) | OpenAI | ✅ |
 | [LLaMA2](./llama/llama2) | Meta | ✅ |
 | [LLaMA3](./llama/llama3) | Meta | notes only |
