@@ -48,3 +48,11 @@ def test_generation_stops_when_the_first_new_token_is_eos():
     generate_text(model, FakeTokenizer(), "5 6", max_new_tokens=3)
 
     assert len(model.calls) == 1
+
+
+def test_space_between_prompt_and_answer_is_kept():
+    """The answer is decoded together with the prompt, so the space between them survives."""
+    model = FakeModel(answer=[7, 8, EOS])
+    text = generate_text(model, FakeTokenizer(), "5 6", max_new_tokens=3)
+
+    assert text == "5 6 7 8"

@@ -66,9 +66,13 @@ def generate_text(
 
     # 6. decoding and returning the generated text
     print(f"Generated token IDs: {generated_ids}")
-    output = tokenizer.decode(generated_ids, skip_special_tokens=True)
-    print(f"Decoded output: '{output}'")
-    return prompt + output
+    # decoding together with the prompt, because the LLaMA tokenizer drops the space in front of
+    # the first token it decodes
+    text = tokenizer.decode(
+        input_ids[0].tolist() + generated_ids, skip_special_tokens=True
+    )
+    print(f"Decoded output: '{text}'")
+    return text
 
 
 def main():
