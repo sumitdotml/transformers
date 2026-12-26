@@ -7,7 +7,8 @@ tokenizer = GPT2Tokenizer.from_pretrained("openai-community/gpt2")
 input_text = "Another day of waking up"
 input_tensor = tokenizer.encode(input_text, return_tensors="pt")
 
-# this is the config of the gpt2 model from the transformers library
+# copying the gpt2 config from the transformers library, with n_embd and n_positions renamed to embed_dim and context_len, and qkv_bias added
+# keeping the keys this file never reads for reference only, so editing them (activation_function and layer_norm_epsilon included) changes nothing
 config = {
     "activation_function": "gelu_new",
     "qkv_bias": True,
@@ -62,7 +63,7 @@ class MultiHeadAttention(nn.Module):
         self.W_k = nn.Linear(d_in, d_out, bias=qkv_bias)
         self.W_v = nn.Linear(d_in, d_out, bias=qkv_bias)
         self.dropout = nn.Dropout(dropout)
-        self.out_proj = nn.Linear(d_out, d_out)  # same as self.W_o
+        self.out_proj = nn.Linear(d_out, d_out)  # same as W_o in the original transformer paper
         self.register_buffer(
             "mask", torch.triu(torch.ones(context_length, context_length), diagonal=1)
         )
@@ -73,17 +74,14 @@ class MultiHeadAttention(nn.Module):
         k = self.W_k(encoded_embedding)
         v = self.W_v(encoded_embedding)
 
-        ### 1. q,  k, v
         # [batch_size, seq_len, d_in] -> [batch_size, seq_len, n_head, head_dim] -> [batch_size, n_head, seq_len, head_dim]
         q = q.view(batch_size, seq_len, self.n_head, self.head_dim).transpose(1, 2)
         k = k.view(batch_size, seq_len, self.n_head, self.head_dim).transpose(1, 2)
         v = v.view(batch_size, seq_len, self.n_head, self.head_dim).transpose(1, 2)
 
-        ### 2. Scaled dot-product attention
         # [batch_size, n_head, seq_len, head_dim] @ [batch_size, n_head, head_dim, seq_len] -> [batch_size, n_head, seq_len, seq_len]
         attn_scores = q @ k.transpose(-2, -1)
 
-        ### 2.1 Causal Masking
         mask_bool = self.mask.bool()[:seq_len, :seq_len]
 
         attn_scores_w_causal_mask = torch.masked_fill(
@@ -95,27 +93,22 @@ class MultiHeadAttention(nn.Module):
             attn_scores_w_causal_mask / q.shape[-1] ** 0.5, dim=-1
         )
 
-        ### 2.2 Dropout applied to attention weights
         attn_weights = self.dropout(attn_weights)
 
-        ### 2.3 attn_weights @ v
         # [batch_size, n_head, seq_len, seq_len] @ [batch_size, n_head, seq_len, head_dim] = [batch_size, n_head, seq_len, head_dim]
         output = attn_weights @ v
 
-        ### 3. Reshaping and combining back the heads with head_dim
         # [batch_size, seq_len, n_head, head_dim]
         output = output.transpose(1, 2)
 
         # [batch_size, seq_len, n_head, head_dim] -> [batch_size, seq_len, d_out]
         output = output.contiguous().view(batch_size, seq_len, self.d_out)
 
-        ### 4. Projection Layer
         output = self.out_proj(output)
 
         return output
 
 
-# -- LayerNorm
 class LayerNorm(nn.Module):
     """
     LayerNorm class.
@@ -140,7 +133,6 @@ class LayerNorm(nn.Module):
         return self.scale * norm_x + self.shift
 
 
-# -- FeedForward (has GELU)
 class FeedForward(nn.Module):
     """
     FeedForward class.
@@ -162,22 +154,17 @@ class FeedForward(nn.Module):
         return self.linear2(self.gelu(self.linear1(x)))
 
 
-# -- Transformer Block
 class TransformerBlock(nn.Module):
     def __init__(self, config: dict):
         super().__init__()
         self.layer_norm1 = LayerNorm(config["embed_dim"])
         self.dropout_after_mha = nn.Dropout(config["resid_pdrop"])
         self.dropout_after_ffn = nn.Dropout(config["resid_pdrop"])
-        # =============================== REGARDING DROPOUTS ===============================
-        # MultiHeadAttention uses the dropout `attn_pdrop` internally on the attention weights.
-        # The `resid_pdrop` is applied to the output of the entire MHA module before the residual addition.
-        # And also applied to the output of the feed forward layer before the residual addition.
-        # =====================================================================================
+        # using two dropout rates here. attn_pdrop acts on the attention weights inside MultiHeadAttention, while resid_pdrop acts on the output of the MHA and feed forward layers, before each residual addition
         self.mha = MultiHeadAttention(
             d_in=config["embed_dim"],
             d_out=config["embed_dim"],
-            dropout=config["attn_pdrop"],  # this
+            dropout=config["attn_pdrop"],
             context_length=config["context_len"],
             n_head=config["n_head"],
             qkv_bias=config["qkv_bias"],
@@ -198,7 +185,6 @@ class TransformerBlock(nn.Module):
         return residual2
 
 
-# -- GPT2 Model
 class GPT2(nn.Module):
     def __init__(self, config: dict):
         super().__init__()
@@ -210,7 +196,6 @@ class GPT2(nn.Module):
         )
         self.embeddings_dropout = nn.Dropout(config["embd_pdrop"])
 
-        # ModuleList provides easier access to individual blocks if needed later
         self.blocks = nn.ModuleList(
             [TransformerBlock(config) for _ in range(config["n_layer"])]
         )
@@ -220,10 +205,7 @@ class GPT2(nn.Module):
             config["embed_dim"], config["vocab_size"], bias=False
         )
 
-        # =============================== REGARDING TYING WEIGHTS ===============================
-        # standard practice in GPT-2 (and many other language models) to tie the weights of the input token embedding layer (self.token_embed) and the final output projection layer (self.projection).
-        # This saves parameters and often improves performance slightly.
-        # =====================================================================================
+        # tying the output projection to the token embedding, as GPT-2 does. one shared matrix saves 50257 * 768 (about 38.6M) parameters
         self.projection.weight = self.token_embed.weight
 
         # replacing PyTorch's default init, since nn.Embedding starts at std 1 and the tied projection would turn that into very large logits
@@ -237,65 +219,51 @@ class GPT2(nn.Module):
         batch_size, seq_len = x.shape
         device = x.device
 
-        # 1. Token Embeddings
         token_embed_out = self.token_embed(x)
 
-        # 2. Positional Embeddings
         position_ids = torch.arange(seq_len, device=device).unsqueeze(0)
         pos_encoding_out = self.pos_encoding(position_ids)
 
-        # 3. Combining Token Embeddings and Positional Embeddings & Dropout
         embeddings = token_embed_out + pos_encoding_out
         embeddings_w_dropout_out = self.embeddings_dropout(embeddings)
 
-        # 4. Transformer Blocks
         transformer_block_input = embeddings_w_dropout_out
         for block in self.blocks:
             transformer_block_input = block(transformer_block_input)
-        transformer_output = transformer_block_input  # Output of the last block
+        transformer_output = transformer_block_input
 
-        # 5. Final Layer Norm
         layer_norm_out = self.final_layer_norm(transformer_output)
 
-        # 6. Projection to Logits
         projection_aka_logits = self.projection(layer_norm_out)
 
         return projection_aka_logits
 
 
-# ============================================================
-# Detailed Print Execution Start
-# ============================================================
 if __name__ == "__main__":
     print("--- Starting GPT-2 Forward Pass Trace ---")
 
-    # --- Input ---
     print(f"\n1. Input:")
     print(f"  Input Text: '{input_text}'")
     print(f"  Input Tensor (Token IDs): {input_tensor}")
     print(f"  Input Tensor Shape: {input_tensor.shape} (Batch Size, Sequence Length)")
 
-    # --- Model Instantiation ---
     print(f"\n2. Model Instantiation:")
     gpt2 = GPT2(config)
-    gpt2.eval()  # Setting model to evaluation mode to disable dropout for stable shape checking
+    gpt2.eval()  # turning dropout off, so the trace and the full pass compute the same values
     print(f"  Instantiated GPT2 model with {config['n_layer']} layers.")
-    device = input_tensor.device  # Assuming input_tensor is on the correct device
+    device = input_tensor.device
     gpt2.to(device)
     print(f"  Model moved to device: {device}")
 
-    # --- Embedding Layer ---
     print(f"\n3. Embeddings:")
     batch_size, seq_len = input_tensor.shape
     print(f"  Batch Size: {batch_size}, Sequence Length: {seq_len}")
 
-    # Token Embeddings
     token_embeddings = gpt2.token_embed(input_tensor)
     print(
         f"  Token Embeddings shape: {token_embeddings.shape} (Batch, SeqLen, EmbedDim)"
     )
 
-    # Positional Embeddings
     position_ids = torch.arange(seq_len, device=device).unsqueeze(
         0
     )  # Shape: (1, SeqLen)
@@ -305,89 +273,68 @@ if __name__ == "__main__":
     print(f"  Position IDs shape: {position_ids.shape}")
     print(f"  Positional Embeddings shape: {positional_embeddings.shape}")
 
-    # Combining Token Embeddings and Positional Embeddings (Addition handles broadcasting of positional embeddings)
     combined_embeddings = token_embeddings + positional_embeddings
     print(
         f"  Combined Embeddings shape (Token + Positional): {combined_embeddings.shape}"
     )
 
-    # Embedding Dropout (Note: In eval mode, dropout has no effect, shape remains same)
     embeddings_after_dropout = gpt2.embeddings_dropout(combined_embeddings)
     print(f"  Embeddings after Dropout shape: {embeddings_after_dropout.shape}")
 
-    # --- Transformer Blocks ---
     print(f"\n4. Transformer Blocks (Tracing First Block in Detail):")
     block_input = embeddings_after_dropout
     first_block = gpt2.blocks[0]
 
-    # Inside First Block
     print(f"  --- First Block Internal Trace ---")
     print(f"    Input to Block 1 shape: {block_input.shape}")
 
-    # LayerNorm 1
     ln1_output = first_block.layer_norm1(block_input)
     print(f"    Output of LayerNorm1 shape: {ln1_output.shape}")
 
-    # Multi-Head Attention
     mha_output = first_block.mha(ln1_output)
     print(f"    Output of MHA shape: {mha_output.shape}")
 
-    # Residual Dropout 1 (No effect in eval mode)
     mha_output_dropout = first_block.dropout_after_mha(mha_output)
     print(f"    Output after MHA Dropout shape: {mha_output_dropout.shape}")
 
-    # Residual Connection 1
     residual1_output = block_input + mha_output_dropout
     print(f"    Shape after 1st Residual Add: {residual1_output.shape}")
 
-    # LayerNorm 2
     ln2_output = first_block.layer_norm2(residual1_output)
     print(f"    Output of LayerNorm2 shape: {ln2_output.shape}")
 
-    # Feed Forward Network
     ffn_output = first_block.ff(ln2_output)
     print(f"    Output of FFN shape: {ffn_output.shape}")
 
-    # Residual Dropout 2 (No effect in eval mode)
     ffn_output_dropout = first_block.dropout_after_ffn(ffn_output)
     print(f"    Output after FFN Dropout shape: {ffn_output_dropout.shape}")
 
-    # Residual Connection 2
     block_output = residual1_output + ffn_output_dropout
     print(f"    Output of Block 1 shape: {block_output.shape}")
     print(f"  --- End First Block Internal Trace ---")
 
-    # Output after ALL blocks (Iterating manually through ModuleList)
     print(f"\n  Calculating output after all {config['n_layer']} blocks...")
-    current_block_output = (
-        embeddings_after_dropout  # Starting with the input to the first block
-    )
+    current_block_output = embeddings_after_dropout
     for i, block in enumerate(gpt2.blocks):
         current_block_output = block(current_block_output)
         print(f"    Shape after block {i+1}: {current_block_output.shape}")
-    all_blocks_output = (
-        current_block_output  # This holds the final output after the loop
-    )
+    all_blocks_output = current_block_output
     print(
         f"  Output shape after ALL {config['n_layer']} blocks: {all_blocks_output.shape}"
     )
 
-    # --- Final Layers ---
     print(f"\n5. Final Layers:")
 
-    # Final LayerNorm
     final_ln_output = gpt2.final_layer_norm(all_blocks_output)
     print(f"  Output of Final LayerNorm shape: {final_ln_output.shape}")
 
-    # Final Projection
     logits = gpt2.projection(final_ln_output)
     print(
         f"  Output of Final Projection (Logits) shape: {logits.shape} (Batch, SeqLen, VocabSize)"
     )
 
-    # --- Full Model Forward Pass (for comparison) ---
     print(f"\n6. Full Model Forward Pass Output:")
-    with torch.no_grad():  # Ensuring no gradients are computed
+    with torch.no_grad():
         full_output = gpt2(input_tensor)
     print(f"  Shape returned by gpt2.forward(input_tensor): {full_output.shape}")
     print(
