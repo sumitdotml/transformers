@@ -209,7 +209,7 @@ In the forward pass, attention does the following:
 
 - Calculate the Q and K tensors.
 - Split them into heads ([batch, seq_len, heads, head_dim]), but do not transpose yet. RoPE reads dim 1 as the position axis, and after the transpose dim 1 would be the heads.
-- Determine the correct offset. For training or processing a whole prompt, offset = 0. For generation at step t using KV caching, offset = t (the length of the cache before adding the current token).
+- Determine the correct offset. For training or processing a whole prompt, offset = 0. For generation using KV caching, offset = the length of the cache before adding the current token.
 - Apply the RoPE module:
 
 ```python

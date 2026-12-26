@@ -41,7 +41,7 @@ current_key_value = (k, v,)
 - `seq_len_cache` = sequence length of the cached states
 - `seq_len_curr` = sequence length of the current state
 - `d` = head dimension
-- `offset` = the position of the current token in the sequence
+- `offset` = the position of the first current token in the sequence
 - `t` = the current time step (or position in the sequence)
 - `p` = the position of a token in the sequence
 
@@ -65,8 +65,8 @@ C. `k = torch.cat([cache_k, k], dim=2) and v = torch.cat([cache_v, v], dim=2):`
 - Dimension 2: Remember the shapes: `[batch, num_kv_heads, seq_len, head_dim]`. Dimension 2 is the sequence length dimension. Concatenating here means appending the current token's K and V state(s) to the end of the sequence history.
 - Inputs to `torch.cat`:
   - `cache_k/cache_v`: These contain the K and V states for tokens at positions 0 to offset - 1. Shape: `[b, G, seq_len_cache, d]`.
-  - `k/v`: These are the K and V    states for the current token(s) we just processed (positions offset to offset + seq_len_curr - 1). Shape: `[b, G, seq_len_curr, d]`.
-- Output: The `k` and `v` variables are updated in-place (conceptually) to hold the combined history + current states. Their sequence length dimension (`dim=2`) grows. Shape: `[b, G, seq_len_total, d]`.
+  - `k/v`: These are the K and V states for the current token(s) we just processed (positions offset to offset + seq_len_curr - 1). Shape: `[b, G, seq_len_curr, d]`.
+- Output: `k` and `v` now point to new tensors that hold the combined history + current states. The cached tensors stay as they were. The sequence length dimension (`dim=2`) grows. Shape: `[b, G, seq_len_total, d]`.
 
 D. `current_key_value = (k, v,)`
 
@@ -76,9 +76,11 @@ D. `current_key_value = (k, v,)`
 
 ### Why Cache K and V for Past Tokens?
 
-Let's consider generating token at position `t`. The attention mechanism needs the Query `Q_t` (based on the token at `t-1`) to compare against the Keys `K_0, K_1, ..., K_{t-1}, K_t` and aggregate the Values `V_0, V_1, ..., V_{t-1}, V_t`.
-The key insight is: The calculated `K_p` and `V_p` for a token at a past position `p` (where `p < t`) will always be the same, no matter what token `t` we are currently generating. They only depend on the original token at position `p` and the fixed model weights (`W_k`, `W_v`, `RoPE` frequencies for position `p`).
-Therefore, recalculating `K_0...K_{t-1}` and `V_0...V_{t-1}` at every step `t` is redundant and computationally expensive.
+Let's consider generating the token at position `t`. The attention mechanism needs the Query `Q_t` (based on the token at `t-1`, which is the newest one we have) to compare against the Keys `K_0, K_1, ..., K_{t-1}` and aggregate the Values `V_0, V_1, ..., V_{t-1}`. There is no `K_t` or `V_t` yet, because the token at position `t` is the one we are about to predict.
+
+The calculated `K_p` and `V_p` for a token at a past position `p` will always be the same, no matter which token we are currently generating. They depend only on the tokens at positions 0 to `p` (the causal mask hides everything after `p`), the fixed model weights, and for `K_p` also the RoPE rotation for position `p`.
+
+At step `t`, only `K_{t-1}` and `V_{t-1}` are new. Recalculating `K_0...K_{t-2}` and `V_0...V_{t-2}` would give the same numbers again and cost a lot of time.
 
 ### What Does the Cache Store?
 
@@ -106,15 +108,15 @@ Why not other dimensions?
 
 ### `p` (Position Index)
 
-`p` represents the location of a token within the sequence. Since models like Llama 2 are built with a maximum context window or sequence length (`max_seq_len`), the position index `p` is effectively limited by this value (specifically, `0 <= p < max_seq_len`). If I'd tried to use a `p` equal to or greater than `max_seq_len`, components like the RoPE cache lookup would fail because the necessary rotation values haven't been precomputed for that position. So, `p` is constrained by the model's architectural limit (`max_seq_len`).
+`p` represents the location of a token within the sequence. Since models like Llama 2 are built with a maximum context window or sequence length (`max_seq_len`), the position index `p` is effectively limited by this value (specifically, `0 <= p < max_seq_len`). If I tried to use a `p` equal to or greater than `max_seq_len`, my RoPE module would raise an error, because the rotation values haven't been precomputed for that position.
 
 ### `t` (Time Step)
 
 `t` functions as a counter for the discrete steps or actions taken during the autoregressive generation process. Each step `t` involves taking the output from step `t-1`, feeding it back as input, performing a forward pass (calculating Q, K, V, attending, predicting), and generating the next token. It tracks the progression of the generation loop itself.
 
-In essence:
-- p tells me <b><i>WHERE</i></b> a token is (its address in the sequence, limited by `max_seq_len`).
-- t tells me <b><i>WHEN</i></b> a token was generated or processed (the step number in the generation algorithm).
+In short:
+- `p` tells me WHERE a token is (its address in the sequence, limited by `max_seq_len`).
+- `t` tells me WHEN a token was generated or processed (the step number in the generation algorithm).
 
 
 This distinction is why `K_p` and `V_p` make sense (properties tied to a fixed location `p`) and `Q_t` makes sense (the query formulated at a specific step `t` in the generation process).
@@ -124,14 +126,14 @@ This distinction is why `K_p` and `V_p` make sense (properties tied to a fixed l
 
 - The Query's job is to ask: "Based on everything I've seen up to now (time `t-1`), what should I pay attention to in order to predict the next token (the one for position `p=t`)?"
 - The "up to now" perspective is defined by the last token processed, which is the one at position `p = t-1`.
-- The Query vector is calculated based on the hidden state resulting from processing the token at `p = t-1`. It's inherently dynamic because the perspective (the last token seen) changes at each time step.
+- The Query vector is calculated based on the hidden state resulting from processing the token at `p = t-1`. It changes at each time step, because the last token seen changes.
 - Therefore, `Q_t` represents the query formulated during time step `t` based on the state after processing token `t-1`.
 
 
 ### Why are the Key and Value vectors tied to `p`?
 
 - The Key and Value vectors represent the properties (K) and content (V) of the token located specifically at position `p`.
-- Once the token at position `p` is processed, its corresponding Key vector `K_p` (content via `W_k` + position via `RoPE(offset=p)`) and Value vector `V_p` (content via `W_v`) are fixed. They don't change just because we are later generating a token at time step `t=p+10`.
+- Once the token at position `p` is processed, its corresponding Key vector `K_p` (content via `W_k` + position via `RoPE(offset=p)`) and Value vector `V_p` (content via `W_v`) are fixed. They don't change when we are later generating a token at time step `t=p+10`.
 - `K_p` answers the question: "What are the queryable properties of the token at position `p`?"
 - `V_p` answers the question: "What information does the token at position `p` hold?"
 - These properties are tied to the location (`p`) within the sequence, not the time (`t`) they are being accessed.
@@ -159,24 +161,20 @@ causal_mask = torch.ones(
 ).tril(diagonal=seq_len_cache)
 causal_mask = causal_mask[None, None]  # [1, 1, seq_len_curr, seq_len_total]
 
-# looping through decoder blocks
-        for i, decoder_block in enumerate(self.decoder_blocks):
+# 4. Loop through the decoder blocks, each with its own cache
+for i, decoder_block in enumerate(self.decoder_blocks):
+    layer_past_kv_cache = (
+        past_key_values[i] if not is_prompt_processing else None
+    )
 
-            # getting the cache for the current layer
-            layer_past_kv_cache = (
-                past_key_values[i] if not is_prompt_processing else None
-            )
+    x, current_kv_cache = decoder_block(
+        x,
+        offset=offset,
+        past_key_value=layer_past_kv_cache,
+        attention_mask=causal_mask,
+    )
 
-            # passing input, offset, layer-specific cache, and causal mask through the block
-            x, current_kv_cache = decoder_block(
-                x,
-                offset=offset,
-                past_key_value=layer_past_kv_cache,
-                attention_mask=causal_mask,
-            )
-
-            # storing the updated cache for this layer
-            new_caches.append(current_kv_cache)
+    new_caches.append(current_kv_cache)
 
 returned_cache = tuple(new_caches)
 
@@ -185,19 +183,15 @@ returned_cache = tuple(new_caches)
 
 A transformer like Llama 2 generates text. This happens in two main stages:
 
-<b>Stage 1: Processing the Input (Prompt)</b>: The model first reads and understands the initial text provided by the user (the prompt).
+Stage 1 is processing the input (prompt). The model first reads the initial text provided by the user.
 
-<b>Stage 2: Generating Subsequent Text (Autoregression)</b>: After processing the prompt, the model generates new words (tokens) one after another, where each new word depends on the prompt and all the words generated so far.
+Stage 2 is generating the text after it (autoregression). After processing the prompt, the model generates new words (tokens) one after another, where each new word depends on the prompt and all the words generated so far.
 
-<b>Why the distinction?</b>
-
-These two stages are computationally different.
+Why the distinction? The two stages do different amounts of work.
 - Processing the prompt involves calculating attention across all words in the prompt simultaneously.
 - Generating the next word only requires processing the single most recently generated word, but it needs to consider the context of everything that came before (the prompt + previously generated words).
 
-<b>How is this "context" efficiently managed?</b>
-
-Instead of re-calculating attention over the entire sequence (prompt + generated words) every single time a new word is generated (which would be very slow), transformers use a mechanism called a KV Cache.
+How does the model keep this context without redoing the work? Instead of re-calculating attention over the entire sequence (prompt + generated words) every single time a new word is generated (which would be very slow), transformers use a KV cache.
 
 - During prompt processing (Stage 1), the model calculates internal states (called Key 'K' and Value 'V' tensors) for each layer's attention mechanism based on the prompt. These K/V tensors represent the processed context of the prompt.
 - This calculated K/V context is stored (cached). We see this cache referred to as `past_key_values` in the code.
@@ -210,7 +204,7 @@ Let's take the following prompt:
 
 "I wake up to study because a fresh"
 
-**Stage 1: Prompt Processing**
+#### Stage 1: Prompt Processing
 
 - Input: The model receives the entire prompt: `["I", "wake", "up", "to", "study", "because", "a", "fresh"]` (tokenized)
 - Status: `past_key_values = None → is_prompt_processing = True`
@@ -236,12 +230,12 @@ Let's take the following prompt:
   - logits for all 8 tokens (predictions of what comes next after each)
   - `returned_cache = tuple(new_caches) for all layers`
 
-**Stage 2: Autoregressive Generation (for the next word)**
+#### Stage 2: Autoregressive Generation (for the next word)
 
-- Input: Just the single new token we're trying to predict (empty at first)
+- Input: Just the newest token. At first this is the one sampled from the logits of "fresh" in Stage 1, let's say "start"
 - Status: `past_key_values = returned_cache from Stage 1 → is_prompt_processing = False`
 - Process:
-  - Model processes this single token (likely using a sampling method on the last position's logits from Stage 1)
+  - The model embeds only this one token
   - For each decoder_block:
     - Since `is_prompt_processing` is `False`, `layer_past_kv_cache = past_key_values[i]`
     - The block processes only the new token, but with offset = 8 (length of prompt)
@@ -252,12 +246,12 @@ Let's take the following prompt:
       - The new token attends to itself and all previous tokens (0-7) using the cache. Its mask is a single row of 1s, because no later token exists yet
       - Each layer updates its cache and returns current_kv_cache
 - The model returns:
-  - logits for the new token (prediction for next word)
+  - logits for the new token (prediction for the word after "start")
   - Updated `returned_cache` now containing information for positions 0-8
 
-Let's say the model predicts "start" after "fresh". If we wanted to generate another token, we'd repeat Stage 2, but with offset = 9 and the updated cache, allowing that next token to attend to all previous positions (0-8).
+To generate another token, we sample the word after "start" from these logits and repeat Stage 2 with it, with offset = 9 and the updated cache. That token can then attend to all previous positions (0-8).
 
-The key efficiency comes from only having to process one new token at a time during generation, while maintaining full attention to all previous tokens through the KV cache.
+So during generation the model processes only one new token at a time, and the KV cache still lets that token attend to all previous ones.
 
 ---
 
