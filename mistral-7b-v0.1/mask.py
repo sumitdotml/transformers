@@ -123,12 +123,12 @@ class SlidingWindowMask(nn.Module):
                     # Using the last kv_len elements of the padding mask
                     input_padding_mask = input_padding_mask[..., -kv_len:]
                 else:
-                    # Padding with -inf for positions beyond the original mask
+                    # the mask ends at the newest token, so the missing entries are the cached
+                    # tokens in front. 0 leaves those visible
                     input_padding_mask = torch.nn.functional.pad(
                         input_padding_mask,
-                        (0, kv_len - input_padding_mask.size(-1)),
-                        value=float("-inf"),
-                        mode="constant",
+                        (kv_len - input_padding_mask.size(-1), 0),
+                        value=0.0,
                     )
 
             # Ensuring the causal+window mask has the same batch size as the padding mask

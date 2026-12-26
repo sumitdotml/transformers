@@ -124,3 +124,19 @@ def test_second_training_step_does_not_reach_into_the_first():
     for _ in range(2):
         logits, _ = model(input_ids)
         logits.sum().backward()
+
+
+@torch.no_grad()
+def test_mask_for_only_the_new_token_lines_up_with_that_token():
+    """A mask that hides nothing changes nothing, even if it leaves out the cached tokens."""
+    model = tiny_mistral()
+    _, cache = model(torch.tensor([[1, 2, 3, 4, 5]]))
+    new_token = torch.tensor([[6]])
+    mask = torch.zeros(1, 1, 1, 1)  # [batch, 1, 1, seq_len]
+
+    logits, _ = model(new_token, offset=5, past_key_values=cache)
+    logits_masked, _ = model(
+        new_token, offset=5, past_key_values=cache, padding_mask=mask
+    )
+
+    assert torch.equal(logits, logits_masked)
