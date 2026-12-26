@@ -1,25 +1,28 @@
 import math
-from typing import Tuple, Optional, List, Union
+from typing import Tuple, Optional
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
 
 class RoPE(nn.Module):
+    """
+    Rotary position embedding, which rotates pairs of features by an angle that grows with the
+    token position.
+
+    Args:
+        d_model (int): Dimension of the features RoPE is applied to (head_dim in attention).
+            Must be even.
+        max_seq_len (int): Maximum sequence length for precomputation.
+        base (float): The base used in the positional encoding calculation.
+    """
+
     def __init__(
         self,
         d_model: int,
         max_seq_len: int,
         base: float,
     ):
-        """
-        Initializes the RoPE module.
-
-        Args:
-            d_model (int): Dimension of the embeddings. Must be even.
-            max_seq_len (int): Maximum sequence length for precomputation.
-            base (int): The base used in the positional encoding calculation.
-        """
         super().__init__()
         if d_model % 2 != 0:
             raise ValueError(f"Embedding dimension {d_model} must be even for RoPE.")
@@ -28,15 +31,14 @@ class RoPE(nn.Module):
         self.base = base
         self.d = d_model // 2
 
-        # Precomputing cos and sin frequencies
-        # Creating cache on CPU initially, moving to appropriate device in forward pass if needed
+        # starting on the CPU, since forward moves both to the device of its input
         self.cos_cached, self.sin_cached = self.RoPEFrequencyCache(
             self.d_model, self.max_seq_len, self.base, device=torch.device("cpu")
         )
 
     @staticmethod
     def RoPEFrequencyCache(
-        d_model: int, max_seq_len: int, base: int, device: torch.device
+        d_model: int, max_seq_len: int, base: float, device: torch.device
     ) -> Tuple[torch.Tensor, torch.Tensor]:
         """
         Precomputes the cosine and sine frequencies for RoPE.
@@ -44,27 +46,26 @@ class RoPE(nn.Module):
         Args:
             d_model (int): Dimension of the embeddings.
             max_seq_len (int): Maximum sequence length.
-            base (int): The base used in the positional encoding calculation.
-            device: The torch device to create tensors on.
+            base (float): The base used in the positional encoding calculation.
+            device (torch.device): The torch device to create tensors on.
 
         Returns:
             Tuple[torch.Tensor, torch.Tensor]: Tensors containing precomputed cos and sin values
                                               of shape (max_seq_len, d_model / 2).
         """
         d = d_model // 2
-        # Calculating theta_j = 1.0 / (base ** (2j / d_model)) for j = 0..d-1
+        # theta_j = 1.0 / (base ** (2j / d_model)) for j = 0..d-1
         indices_j = torch.arange(
             0, d, dtype=torch.float32, device=device
         )  # Shape: (d,)
         theta = 1.0 / (base ** ((2 * indices_j) / d_model))  # Shape: (d,)
 
-        # Creating position indices m = 0..max_seq_len-1
+        # positions m = 0..max_seq_len-1
         position_indices_m = torch.arange(
             max_seq_len, dtype=torch.float32, device=device
         )  # Shape: (max_seq_len,)
 
-        # Calculating angles m * theta_j using broadcasting
-        # angles shape: (max_seq_len, 1) * (1, d) -> (max_seq_len, d)
+        # one angle m * theta_j per position and pair, (max_seq_len, 1) * (1, d) -> (max_seq_len, d)
         angles = position_indices_m[:, None] * theta[None, :]  # Shape: (max_seq_len, d)
 
         cos_cached = torch.cos(angles)  # Shape: (max_seq_len, d)
@@ -73,69 +74,38 @@ class RoPE(nn.Module):
         return cos_cached, sin_cached
 
     @staticmethod
-    def rotate_half(x):
-        """Rotates half the hidden dims of the input."""
-        # Example input shape: (batch, seq_len, heads, dim) or (batch, seq_len, dim)
-        # Rotate on the last dimension (dim)
-        x1 = x[..., : x.shape[-1] // 2]
-        x2 = x[..., x.shape[-1] // 2 :]
-        return torch.cat((-x2, x1), dim=-1)
-
-    @staticmethod
     def apply_rope(
         x: torch.Tensor, cos: torch.Tensor, sin: torch.Tensor
     ) -> torch.Tensor:
         """
-        Applies the RoPE rotation using the original algorithm.
+        Rotates each pair (2j, 2j+1) of the last dimension by the angle of its position.
 
         Args:
-            x (torch.Tensor): Input tensor, e.g., shape (batch, seq_len, dim) or (batch, heads, seq_len, dim).
-                              RoPE is applied to the last dimension.
-            cos (torch.Tensor): Precomputed cosine values, broadcastable to x.
-                                E.g., shape (seq_len, dim/2) -> unsqueezed to (1, seq_len, 1, ..., 1, dim/2) for 4D x.
+            x (torch.Tensor): Input tensor, shape (batch, seq_len, dim) or
+                (batch, seq_len, heads, dim).
+            cos (torch.Tensor): Precomputed cosine values of the positions in x,
+                shape (seq_len, dim/2).
             sin (torch.Tensor): Precomputed sine values, same shape as cos.
 
         Returns:
             torch.Tensor: Rotated tensor, same shape as x.
         """
-        # cos/sin inputs have shape (seq_len, d_half)
-        # We need to unsqueeze them to broadcast correctly with x
-        # x typically has shape (batch, seq_len, ...) e.g. (batch, seq_len, dim) or (batch, seq_len, heads, dim)
-        # We want cos/sin to broadcast along all dims except seq_len (dim 1) and the feature dim (last dim)
-        # Target shape for cos/sin (before cat): (1, seq_len, 1, ..., 1, d_half)
-
-        # Adding a singleton dim for batch
+        # adding size-1 dims, so that every batch item and head gets the same rotation.
+        # for x=(b, s, h, d), cos goes from (s, d/2) to (1, s, d/2) to (1, s, 1, d/2).
+        # for x=(b, s, d), it stops at (1, s, d/2)
         cos = cos.unsqueeze(0)
         sin = sin.unsqueeze(0)
+        for _ in range(x.ndim - 3):
+            cos = cos.unsqueeze(-2)
+            sin = sin.unsqueeze(-2)
 
-        # Adding singleton dims for any dimensions between seq_len and the final feature dim
-        # Example: x=(b, s, h, d), ndim=4. Need cos=(1, s, 1, d_half).
-        # cos starts as (s, d_half). After unsqueeze(0) -> (1, s, d_half).
-        # Need to add ndim - 3 = 4 - 3 = 1 singleton dim before d_half.
-        # Example: x=(b, s, d), ndim=3. Need cos=(1, s, d_half).
-        # cos starts as (s, d_half). After unsqueeze(0) -> (1, s, d_half).
-        # Need to add ndim - 3 = 3 - 3 = 0 singleton dims.
-        if x.ndim > 3:
-            num_intermediate_dims = x.ndim - 3
-            for _ in range(num_intermediate_dims):
-                cos = cos.unsqueeze(-2)  # Add dim before the last one (d_half)
-                sin = sin.unsqueeze(-2)
-
-        # Using the standard RoPE implementation method directly
-        # Splitting the input tensor into even and odd dimensions along the last dimension
         x_even = x[..., 0::2]  # Shape: (batch, seq_len, ..., d/2)
         x_odd = x[..., 1::2]  # Shape: (batch, seq_len, ..., d/2)
 
-        # (for ↑) Or I could do this (same thing, just different syntax):
-        # x_even = x[:, :, :, 0::2]
-        # x_odd = x[:, :, :, 1::2]
-
-        # Applying rotation to even and odd dimensions separately
-        # The broadcast of cos/sin already handles the sequence dimension correct alignment
         x_rotated_even = x_even * cos - x_odd * sin
         x_rotated_odd = x_even * sin + x_odd * cos
 
-        # Interleaving (i.e., merging) the dimensions again
+        # interleaving (i.e., merging) the dimensions again
         x_rotated = torch.empty_like(x)
         x_rotated[..., 0::2] = x_rotated_even
         x_rotated[..., 1::2] = x_rotated_odd
@@ -158,10 +128,8 @@ class RoPE(nn.Module):
         Returns:
             torch.Tensor: Output tensor with RoPE applied, same shape as x.
         """
-        # Assuming x has shape like (batch_size, seq_len, ...) or (batch_size, seq_len, num_heads, dim)
         seq_len = x.shape[1]
 
-        # Ensuring sequence length (with offset) is within bounds
         if not (0 <= offset and offset + seq_len <= self.max_seq_len):
             raise ValueError(
                 f"Request absolute positions [{offset}:{offset + seq_len}] (i.e., "
@@ -169,19 +137,13 @@ class RoPE(nn.Module):
                 f"max_seq_len {self.max_seq_len}"
             )
 
-        # Ensuring cache tensors are on the same device as input x
         if self.cos_cached.device != x.device:
             self.cos_cached = self.cos_cached.to(x.device)
             self.sin_cached = self.sin_cached.to(x.device)
 
-        # Getting the precomputed cos and sin values for the sequence length
-        # cos_cached/sin_cached shape: (max_seq_len, d/2)
-        # Slicing for the actual sequence length
         cos_values = self.cos_cached[offset : offset + seq_len]  # Shape: (seq_len, d/2)
         sin_values = self.sin_cached[offset : offset + seq_len]  # Shape: (seq_len, d/2)
 
-        # Aplying RoPE using the static helper method
-        # The apply_rope method handles broadcasting cos/sin to match x's dimensions
         return self.apply_rope(x, cos_values, sin_values)
 
 
@@ -193,12 +155,9 @@ class RMSNorm(nn.Module):
         d_model (int): The dimension of the model.
         eps (float): A small constant to avoid division by zero.
 
-    Returns:
-        torch.Tensor: The normalized tensor.
-
     Formula (as per the paper https://arxiv.org/pdf/1910.07467, page 3):
         ```
-        RMS(x) = sqrt(1/n * sum((x_i)**2 for i in range(1, n))) # where x_i is the i-th element of x
+        RMS(x) = sqrt(1/n * sum((x_i)**2 for i in 1..n) + eps) # where x_i is the i-th element of x
         x_norm = (x / RMS(x)) * γ
         where γ (gamma) = a learnable parameter, can be initialized to 1 (in case of torch tensor, can be initialized to torch.ones(d_model))
         ```
@@ -207,23 +166,44 @@ class RMSNorm(nn.Module):
     def __init__(self, d_model: int, eps: float = 1e-5):
         super().__init__()
         self.d_model = d_model
-        self.eps = eps  # epsilon
+        self.eps = eps
         self.scale = nn.Parameter(torch.ones(d_model))  # called gamma in the paper
 
     def _RMS(self, x: torch.Tensor) -> torch.Tensor:
-        # sum has dim=-1 because I'm normalizing over the last dimension
-        # keepdim=True to keep the same shape as x
-        # self.eps is added to ensure the denominator is not zero
+        # adding self.eps inside the root, so that an all-zero x is not divided by zero
         root_mean_square = torch.sqrt(
             torch.sum(x**2, dim=-1, keepdim=True) / x.shape[-1] + self.eps
         )
         return root_mean_square
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """
+        Normalizes x over its last dimension.
+
+        Args:
+            x (torch.Tensor): Input tensor [..., d_model]
+
+        Returns:
+            torch.Tensor: The normalized tensor, same shape as x.
+        """
         return (x / self._RMS(x)) * self.scale
 
 
 class GroupedMultiQueryAttention(nn.Module):
+    """
+    Grouped-query attention, where several query heads share one key/value head.
+
+    With num_kv_heads equal to num_heads this is normal multi-head attention, which is what
+    LLaMA2 7B uses.
+
+    Args:
+        hidden_dim (int): Dimension of the token vectors. Must be divisible by num_heads.
+        num_heads (int): Number of query heads.
+        num_kv_heads (int): Number of key/value heads. Must divide num_heads.
+        max_seq_len (int): Number of positions RoPE is precomputed for.
+        rope_base (float): Base of the RoPE frequencies.
+    """
+
     def __init__(
         self,
         hidden_dim: int,
@@ -245,7 +225,7 @@ class GroupedMultiQueryAttention(nn.Module):
         self.num_heads = num_heads
         self.num_kv_heads = num_kv_heads
         self.head_dim = hidden_dim // num_heads
-        self.num_query_groups = num_heads // num_kv_heads
+        self.queries_per_kv_head = num_heads // num_kv_heads
 
         self.W_q = nn.Linear(
             in_features=hidden_dim, out_features=hidden_dim, bias=False
@@ -272,7 +252,24 @@ class GroupedMultiQueryAttention(nn.Module):
         past_key_value: Optional[Tuple[torch.Tensor, torch.Tensor]] = None,
         attention_mask: Optional[torch.Tensor] = None,
     ) -> Tuple[torch.Tensor, Tuple[torch.Tensor, torch.Tensor]]:
-        batch, seq_len, hidden_dim = x.shape  # [batch, seq_len_curr, hidden_dim]
+        """
+        Attends from the tokens in x to themselves and to the cached tokens before them.
+
+        Args:
+            x (torch.Tensor): Input tensor [batch, seq_len_curr, hidden_dim]
+            offset (int): Position of the first token of x in the whole text.
+            past_key_value (Tuple[torch.Tensor, torch.Tensor], optional): Cached keys and
+                values, each [batch, num_kv_heads, seq_len_cache, head_dim].
+            attention_mask (torch.Tensor, optional): 0 where a token cannot attend. Anything
+                that broadcasts to [batch, num_heads, seq_len_curr, seq_len_total], or
+                [batch, seq_len_total], which hides the same tokens from every query. Later
+                tokens stay visible unless this mask hides them.
+
+        Returns:
+            Tuple[torch.Tensor, Tuple[torch.Tensor, torch.Tensor]]: Output tensor
+                [batch, seq_len_curr, hidden_dim], and the keys and values of all tokens so far.
+        """
+        batch, seq_len, _ = x.shape  # [batch, seq_len_curr, hidden_dim]
         q = self.W_q(x)  # [batch, seq_len_curr, hidden_dim]
         k = self.W_k(x)  # [batch, seq_len_curr, num_kv_heads * head_dim]
         v = self.W_v(x)  # [batch, seq_len_curr, num_kv_heads * head_dim]
@@ -297,42 +294,30 @@ class GroupedMultiQueryAttention(nn.Module):
             past_key_value if past_key_value is not None else (None, None)
         )
         if cache_k is not None:
-            # concatenating along the sequence length dimension (dim=2)
+            # joining along dim 2, which is the sequence length
 
             # k shape before: [batch, num_kv_heads, seq_len_curr, head_dim]
             # cache_k shape: [batch, num_kv_heads, seq_len_cache, head_dim]
-            k = torch.cat(
-                [cache_k, k], dim=2
-            )  # dim = 2 means sequence length dimension
+            k = torch.cat([cache_k, k], dim=2)
 
             # v shape before: [batch, num_kv_heads, seq_len_curr, head_dim]
             # cache_v shape: [batch, num_kv_heads, seq_len_cache, head_dim]
-            v = torch.cat(
-                [cache_v, v], dim=2
-            )  # dim = 2 means sequence length dimension
+            v = torch.cat([cache_v, v], dim=2)
 
             # k, v shape after: [batch, num_kv_heads, seq_len_total, head_dim]
             # (where seq_len_total = seq_len_curr + seq_len_cache)
 
-        # Tuple containing tensors of shape [batch, num_kv_heads, seq_len_total, head_dim]
-        current_key_value = (
-            k,
-            v,
-        )
+        # this current_key_value will be passed back as past_key_value for the next generation step
+        current_key_value = (k, v)
 
         # since the num_heads in q is not the same as the num_kv_heads in k and v, I need to match them
-        # for instance, if num_heads = 8 and num_kv_heads = 4, I need to make num_kv_heads = 8 with the help
-        # of torch's interpolation.
+        # for instance, if num_heads = 8 and num_kv_heads = 4, I repeat each of the 4 KV heads twice
         k_repeated = k.repeat_interleave(
-            self.num_query_groups, dim=1
+            self.queries_per_kv_head, dim=1
         )  # [batch, num_kv_heads, seq_len_total, head_dim] -> [batch, num_heads, seq_len_total, head_dim]
         v_repeated = v.repeat_interleave(
-            self.num_query_groups, dim=1
+            self.queries_per_kv_head, dim=1
         )  # [batch, num_kv_heads, seq_len_total, head_dim] -> [batch, num_heads, seq_len_total, head_dim]
-
-        #########################
-        # Attention Calculation #
-        #########################
 
         # q shape: [batch, num_heads, seq_len_curr, head_dim]
         # k_repeated transposed shape: [batch, num_heads, head_dim, seq_len_total]
@@ -357,25 +342,34 @@ class GroupedMultiQueryAttention(nn.Module):
         # output shape: [batch, num_heads, seq_len_curr, head_dim]
         output = attn_weight @ v_repeated
 
-        ##################
-        # Reshape Output #
-        ##################
-
-        # Input shape: [batch, num_heads, seq_len_curr, head_dim]
-        # Output shape: [batch, seq_len_curr, num_heads, head_dim]
+        # [batch, num_heads, seq_len_curr, head_dim] -> [batch, seq_len_curr, num_heads, head_dim]
         output = output.transpose(1, 2).contiguous()
 
         # [batch, seq_len_curr, num_heads, head_dim] -> [batch, seq_len_curr, hidden_dim]
         output = output.view(batch, seq_len, self.hidden_dim)
 
-        # [batch, seq_len_curr, hidden_dim] -> [batch, seq_len_curr, hidden_dim]
-        output = self.W_o(output)
+        output = self.W_o(output)  # [batch, seq_len_curr, hidden_dim]
 
-        # this current_key_value will be passed back as past_key_value for the next generation step
         return output, current_key_value
 
 
 class DecoderBlock(nn.Module):
+    """
+    One LLaMA2 layer, made of attention and a SwiGLU feed-forward network.
+
+    Each of the two gets a normalized input, and its output is added back to the input it had
+    before the normalization.
+
+    Args:
+        hidden_dim (int): Dimension of the token vectors.
+        num_heads (int): Number of query heads.
+        num_kv_heads (int): Number of key/value heads.
+        ffn_dim (int): Inner dimension of the feed-forward network.
+        max_seq_len (int): Number of positions RoPE is precomputed for.
+        rope_base (float): Base of the RoPE frequencies.
+        norm_eps (float): Epsilon for both RMSNorms.
+    """
+
     def __init__(
         self,
         hidden_dim: int,
@@ -388,9 +382,6 @@ class DecoderBlock(nn.Module):
     ) -> None:
         super().__init__()
 
-        ##################################
-        ###### Attention Components ######
-        ##################################
         self.attn_norm = RMSNorm(d_model=hidden_dim, eps=norm_eps)
         self.attention = GroupedMultiQueryAttention(
             hidden_dim=hidden_dim,
@@ -400,9 +391,6 @@ class DecoderBlock(nn.Module):
             rope_base=rope_base,
         )
 
-        #############################
-        ###### FFN Components #######
-        #############################
         self.ffn_norm = RMSNorm(d_model=hidden_dim, eps=norm_eps)
 
         # 3 nn.Linear layers for the SwiGLU FFN
@@ -421,15 +409,23 @@ class DecoderBlock(nn.Module):
         past_key_value: Optional[Tuple[torch.Tensor, torch.Tensor]] = None,
         attention_mask: Optional[torch.Tensor] = None,
     ) -> Tuple[torch.Tensor, Tuple[torch.Tensor, torch.Tensor]]:
+        """
+        Runs the tokens through attention and the feed-forward network.
 
-        ##################################
-        ######## Attention Block #########
-        ##################################
+        Args:
+            x (torch.Tensor): Input tensor [batch, seq_len, hidden_dim]
+            offset (int): Position of the first token of x in the whole text.
+            past_key_value (Tuple[torch.Tensor, torch.Tensor], optional): Cached keys and
+                values of this layer.
+            attention_mask (torch.Tensor, optional): 0 where a token cannot attend.
 
+        Returns:
+            Tuple[torch.Tensor, Tuple[torch.Tensor, torch.Tensor]]: Output tensor
+                [batch, seq_len, hidden_dim], and the updated cache of this layer.
+        """
         residual = x
         normalized_x = self.attn_norm(x)
 
-        # GQA
         attn_output, current_key_value = self.attention(
             normalized_x,
             offset=offset,
@@ -437,36 +433,41 @@ class DecoderBlock(nn.Module):
             attention_mask=attention_mask,
         )
 
-        # ---------- Residual 1 ----------
         h = residual + attn_output  # h here is also called the "hidden state"
-
-        ###################################
-        ####### FFN Block (SwiGLU) ########
-        ###################################
 
         residual = h
         normalized_h = self.ffn_norm(h)  # FFN pre-normalization
 
-        # two projections for SwiGLU
         gate_projection = self.w_gate(normalized_h)  # Input to SiLU gate
         up_projection = self.w_up(normalized_h)  # Content to be gated
 
-        # SiLU activation to the gate projection
         activated_gate = F.silu(gate_projection)
 
-        # Element-wise multiplying gate and content projection (SwiGLU activation result)
         gated_content = activated_gate * up_projection
 
-        # final down projection
         ffn_output = self.w_down(gated_content)
 
-        # ---------- Residual 2 ----------
         out = residual + ffn_output
 
         return out, current_key_value
 
 
 class Llama2(nn.Module):
+    """
+    The LLaMA2 architecture, from token IDs to logits.
+
+    Args:
+        vocab_size (int): Number of tokens in the vocabulary.
+        hidden_dim (int): Dimension of the token vectors.
+        num_decoder_layers (int): Number of decoder blocks.
+        num_heads (int): Number of query heads.
+        num_kv_heads (int): Number of key/value heads.
+        ffn_dim (int): Inner dimension of the feed-forward networks.
+        max_seq_len (int): Number of positions RoPE is precomputed for.
+        rope_base (float): Base of the RoPE frequencies.
+        norm_eps (float): Epsilon for all RMSNorms.
+    """
+
     def __init__(
         self,
         vocab_size: int,
@@ -481,12 +482,10 @@ class Llama2(nn.Module):
     ):
         super().__init__()
 
-        # Embedding layer
         self.embedding = nn.Embedding(
             num_embeddings=vocab_size, embedding_dim=hidden_dim
         )
 
-        # Stacking Decoder Blocks
         self.decoder_blocks = nn.ModuleList(
             [
                 DecoderBlock(
@@ -502,38 +501,42 @@ class Llama2(nn.Module):
             ]
         )
 
-        # RMSNorm after the Decoder Stack
         self.final_norm = RMSNorm(d_model=hidden_dim, eps=norm_eps)
 
-        # Final Linear layer, often referred to as LM Head (language model head)
+        # LM head is short for language model head
         self.lm_head = nn.Linear(
             in_features=hidden_dim, out_features=vocab_size, bias=False
         )
 
-        # Max seq length storing if required
         self.max_seq_len = max_seq_len
 
     def forward(
         self,
         input_ids: torch.Tensor,
         offset: int = 0,
-        past_key_values: Optional[List[Tuple[torch.Tensor, torch.Tensor]]] = None,
-    ) -> Tuple[torch.Tensor, Optional[Tuple[Tuple[torch.Tensor, torch.Tensor]]]]:
+        past_key_values: Optional[Tuple[Tuple[torch.Tensor, torch.Tensor], ...]] = None,
+    ) -> Tuple[torch.Tensor, Tuple[Tuple[torch.Tensor, torch.Tensor], ...]]:
+        """
+        Predicts the next token at each position of input_ids.
 
-        ########### 1. Embedding #############
+        Args:
+            input_ids (torch.Tensor): Token IDs [batch, seq_len]
+            offset (int): Position of the first token of input_ids in the whole text. This is
+                the number of cached tokens.
+            past_key_values (Tuple[Tuple[torch.Tensor, torch.Tensor], ...], optional): Cache
+                returned by the last call, one key and value pair per decoder block.
 
+        Returns:
+            Tuple[torch.Tensor, Tuple[Tuple[torch.Tensor, torch.Tensor], ...]]: Logits
+                [batch, seq_len, vocab_size], and the updated cache.
+        """
         # input_ids [batch, seq_len] -> x (i.e., input embeddings) [batch, seq_len, hidden_dim]
         x = self.embedding(input_ids)
 
-        # initializing cache storage
         is_prompt_processing = past_key_values is None
 
-        """
-        initializing cache storage irrespective of prompt processing or autoregressive generation
-        earlier, I was using `new_caches = [] if not is_prompt_processing else None`
-        but this is incorrect since `None` is not appendable
-        so, I instead need to initialize `new_caches = []`
-        """
+        # starting with an empty list even for a prompt, because the prompt's keys and values are
+        # what the first generation step continues from
         new_caches = []
 
         # masking later tokens, since a token that sees the next one can copy it instead of predicting it.
@@ -545,17 +548,11 @@ class Llama2(nn.Module):
         ).tril(diagonal=seq_len_cache)
         causal_mask = causal_mask[None, None]  # [1, 1, seq_len_curr, seq_len_total]
 
-        ######### 2. Decoder Blocks #############
-
-        # looping through decoder blocks
         for i, decoder_block in enumerate(self.decoder_blocks):
-
-            # getting the cache for the current layer
             layer_past_kv_cache = (
                 past_key_values[i] if not is_prompt_processing else None
             )
 
-            # passing input, offset, layer-specific cache, and causal mask through the block
             x, current_kv_cache = decoder_block(
                 x,
                 offset=offset,
@@ -563,15 +560,11 @@ class Llama2(nn.Module):
                 attention_mask=causal_mask,
             )
 
-            # storing the updated cache irrespective of prompt processing or autoregressive generation
             new_caches.append(current_kv_cache)
 
         returned_cache = tuple(new_caches)
 
-        ###### 3. Final Normalization ########
         x = self.final_norm(x)
-
-        ###### 4. Final Linear layer #######,
         logits = self.lm_head(x)  # [batch, seq_len, vocab_size]
 
         return logits, returned_cache

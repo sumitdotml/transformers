@@ -1,8 +1,7 @@
 from typing import Dict, Any
 
-#######################################
-# LLAMA CONFIG TAKEN FROM HUGGINGFACE #
-#######################################
+# LLaMA2 7B values, checked against this open copy of the config on Hugging Face:
+# https://huggingface.co/NousResearch/Llama-2-7b-hf/blob/main/config.json
 CONFIG: Dict[str, Any] = {
     "attention_bias": False,
     "attention_dropout": 0.0,
