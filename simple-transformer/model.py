@@ -3,8 +3,6 @@ Multi-head attention and a padding mask, 2 building blocks from "Attention Is Al
 
 This is not a full transformer. It has no positional encoding, feed-forward layer,
 layer norm or decoder.
-
-Run the tests from this folder with `python -m pytest test_multi_head_attention.py`.
 """
 
 import torch
