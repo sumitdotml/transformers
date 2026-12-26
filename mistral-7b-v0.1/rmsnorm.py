@@ -15,7 +15,7 @@ class RMSNorm(nn.Module):
 
     def _rms(self, x: torch.Tensor) -> torch.Tensor:
         root_mean_square = torch.sqrt(
-            torch.sum(x**2, dim=-1, keepdim=True) / (x.shape[-1] + self.eps)
+            torch.sum(x**2, dim=-1, keepdim=True) / x.shape[-1] + self.eps
         )
         return root_mean_square
 
