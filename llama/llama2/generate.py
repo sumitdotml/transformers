@@ -4,9 +4,7 @@ from config import CONFIG
 from transformers import AutoTokenizer
 
 
-def generate_text(
-    model, tokenizer, prompt, max_new_tokens=20, temperature=0.8, top_p=0.9
-):
+def generate_text(model, tokenizer, prompt, max_new_tokens=20, temperature=0.8):
     # 1. tokenizing prompt
     print(f"Tokenizing prompt: '{prompt}'")
     input_ids = tokenizer(prompt, return_tensors="pt").input_ids
