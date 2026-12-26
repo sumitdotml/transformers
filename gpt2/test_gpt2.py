@@ -1,5 +1,5 @@
 import torch
-from model import GPT2, config
+from model import GPT2, config, input_tensor
 
 tiny_config = config | {"embed_dim": 32, "n_head": 4, "n_layer": 2, "vocab_size": 100}
 
@@ -16,3 +16,7 @@ def test_swapping_earlier_tokens_changes_the_last_logits():
     tokens = torch.tensor([[1, 2, 3, 4, 5]])
     swapped = torch.tensor([[2, 1, 3, 4, 5]])
     assert not torch.allclose(model(tokens)[:, -1], model(swapped)[:, -1])
+
+
+def test_example_sentence_becomes_5_tokens():
+    assert input_tensor.tolist() == [[6610, 1110, 286, 23137, 510]]

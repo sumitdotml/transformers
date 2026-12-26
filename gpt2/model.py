@@ -2,7 +2,8 @@ import torch
 import torch.nn as nn
 from transformers import GPT2Tokenizer  # , GPT2Config
 
-tokenizer = GPT2Tokenizer.from_pretrained("gpt2")
+# using the full name, since "gpt2" would match this folder when run from the repo root
+tokenizer = GPT2Tokenizer.from_pretrained("openai-community/gpt2")
 input_text = "Another day of waking up"
 input_tensor = tokenizer.encode(input_text, return_tensors="pt")
 
