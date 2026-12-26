@@ -149,7 +149,15 @@ In the `forward` method of the `Llama2` class, just after the embedding layer an
 is_prompt_processing = past_key_values is None
 
 # 2. Initialize cache storage
-new_caches = [] if not is_prompt_processing else None
+new_caches = []
+
+# 3. Build the causal mask (1 = can attend, 0 = cannot)
+seq_len = input_ids.shape[1]
+seq_len_cache = 0 if is_prompt_processing else past_key_values[0][0].shape[2]
+causal_mask = torch.ones(
+    seq_len, seq_len_cache + seq_len, device=input_ids.device
+).tril(diagonal=seq_len_cache)
+causal_mask = causal_mask[None, None]  # [1, 1, seq_len_curr, seq_len_total]
 
 # looping through decoder blocks
         for i, decoder_block in enumerate(self.decoder_blocks):
@@ -159,16 +167,18 @@ new_caches = [] if not is_prompt_processing else None
                 past_key_values[i] if not is_prompt_processing else None
             )
 
-            # passing input, offset, and layer-specific cache through the block
+            # passing input, offset, layer-specific cache, and causal mask through the block
             x, current_kv_cache = decoder_block(
-                x, offset=offset, past_key_value=layer_past_kv_cache
+                x,
+                offset=offset,
+                past_key_value=layer_past_kv_cache,
+                attention_mask=causal_mask,
             )
 
-            # storing the updated cache for this layer if generating
-            if not is_prompt_processing:
-                new_caches.append(current_kv_cache)
+            # storing the updated cache for this layer
+            new_caches.append(current_kv_cache)
 
-returned_cache = tuple(new_caches) if not is_prompt_processing else None
+returned_cache = tuple(new_caches)
 
 # ... rest of the code ...
 ```
@@ -211,7 +221,16 @@ Let's take the following prompt:
     - The block processes all 8 tokens at once with offset = 0
     - For every attention layer, it computes Q, K, V for all tokens
     - RoPE applies positional encoding for positions 0-7
-    - All tokens attend to previous tokens (causal attention mask)
+    - Each token attends to itself and the previous tokens (causal attention mask). For the first 4 tokens, the mask looks like this:
+
+      ```
+              I  wake  up  to
+      I       1   0    0   0
+      wake    1   1    0   0
+      up      1   1    1   0
+      to      1   1    1   1
+      ```
+
     - Each layer returns its current_kv_cache which gets stored in `new_caches`
 - The model returns:
   - logits for all 8 tokens (predictions of what comes next after each)
@@ -230,7 +249,7 @@ Let's take the following prompt:
       - It computes Q, K, V only for the new token
       - It concatenates K, V with the cached K, V from `layer_past_kv_cache`
       - RoPE applies positional encoding for position 8
-      - The new token attends to all previous tokens (0-7) using the cache
+      - The new token attends to itself and all previous tokens (0-7) using the cache. Its mask is a single row of 1s, because no later token exists yet
       - Each layer updates its cache and returns current_kv_cache
 - The model returns:
   - logits for the new token (prediction for next word)

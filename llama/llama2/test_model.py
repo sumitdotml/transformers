@@ -1,5 +1,20 @@
 import torch
-from model import GroupedMultiQueryAttention, RoPE
+from model import GroupedMultiQueryAttention, Llama2, RoPE
+
+
+def tiny_llama():
+    torch.manual_seed(0)
+    return Llama2(
+        vocab_size=32,
+        hidden_dim=32,
+        num_decoder_layers=2,
+        num_heads=4,
+        num_kv_heads=2,
+        ffn_dim=64,
+        max_seq_len=16,
+        rope_base=10000.0,
+        norm_eps=1e-5,
+    ).eval()
 
 
 def test_rope_rotates_by_position_and_not_by_head():
@@ -39,3 +54,13 @@ def test_attention_depends_on_token_order():
     output_swapped, _ = attention(swapped)
 
     assert not torch.allclose(output[:, -1], output_swapped[:, -1], atol=1e-4)
+
+
+def test_later_tokens_do_not_change_earlier_logits():
+    """Changing only the last token leaves the logits at all earlier positions alone."""
+    model = tiny_llama()
+    logits, _ = model(torch.tensor([[1, 2, 3, 4, 5]]))
+    logits_changed, _ = model(torch.tensor([[1, 2, 3, 4, 9]]))
+
+    assert torch.allclose(logits[:, :-1], logits_changed[:, :-1], atol=1e-5)
+    assert not torch.allclose(logits[:, -1], logits_changed[:, -1], atol=1e-2)

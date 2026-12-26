@@ -96,6 +96,7 @@ A5. KV Caching (Inference Only):
 A6. Scaled Dot-Product Attention: Compute attention scores and output.
 
 - Operation: Attention(Q, K, V) = softmax(Q @ K^T / sqrt(head_dim)) @ V (potentially using optimized kernels like FlashAttention).
+- Causal Mask: Before the softmax, the scores for later tokens are set to -inf, so their attention weight becomes 0. The mask shape is [1, 1, s_q, s_kv].
 - Input Shapes: Q_rotated ([b, h, s_q, d]), K_attention ([b, h, s_kv, d]), V_attention ([b, h, s_kv, d]). Note: s_q is the query sequence length (often 1 during generation), s_kv is the key/value sequence length (grows during generation).
 - Output Shape: [batch_size, num_heads, seq_len, head_dim] (where seq_len matches the query length s_q).
 
