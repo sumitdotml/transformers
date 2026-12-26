@@ -141,7 +141,11 @@ class SlidingWindowMask(nn.Module):
             # Adding the masks (both contain 0 for attended positions, -inf for masked)
             # This effectively applies an AND operation for allowed attention positions
             combined_mask = causal_window_mask + input_padding_mask
-            return combined_mask
+
+            # letting each token see itself, even if it is padding. a padding token with only
+            # padding in its window would see nothing, and softmax over only -inf gives NaN
+            own_position = k_positions == q_positions  # [q_len, kv_len]
+            return combined_mask.masked_fill(own_position, 0.0)
 
         # If no padding mask, just return the causal + sliding window mask
         return causal_window_mask

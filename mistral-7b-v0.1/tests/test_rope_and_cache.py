@@ -140,3 +140,22 @@ def test_mask_for_only_the_new_token_lines_up_with_that_token():
     )
 
     assert torch.equal(logits, logits_masked)
+
+
+@torch.no_grad()
+@pytest.mark.parametrize("num_left, num_right", [(2, 0), (0, 5)])
+def test_padding_does_not_change_the_real_tokens(num_left, num_right):
+    """Real tokens get the logits they get without padding, on whichever side the padding is."""
+    model = tiny_mistral()
+    real = torch.tensor([[1, 2, 3, 4, 5]])
+    expected_logits, _ = model(real)
+
+    padded = torch.nn.functional.pad(real, (num_left, num_right), value=0)
+    is_real = torch.zeros(padded.shape[1], dtype=torch.bool)
+    is_real[num_left : num_left + real.shape[1]] = True
+    mask = torch.zeros(1, 1, 1, padded.shape[1])  # [batch, 1, 1, seq_len]
+    mask[..., ~is_real] = float("-inf")
+
+    logits, _ = model(padded, padding_mask=mask)
+
+    assert torch.allclose(logits[:, is_real], expected_logits, atol=1e-5)
