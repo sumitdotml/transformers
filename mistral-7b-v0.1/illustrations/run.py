@@ -1,4 +1,5 @@
 import argparse
+import os
 
 from illustrations import (
     _visualize_rolling_buffer_plot,
@@ -43,6 +44,8 @@ def main():
     ):
         parser.print_help()
         return
+
+    os.makedirs(args.output_dir, exist_ok=True)
 
     if args.all or args.rolling_buffer:
         _visualize_rolling_buffer_plot.main(args.output_dir)
