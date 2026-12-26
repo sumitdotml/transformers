@@ -130,9 +130,9 @@ class RollingBufferCache(nn.Module):
         indices = torch.arange(seq_len, device=k.device)
         cache_indices = (start_idx + indices) % self.buffer_size
 
-        # Updating the cache with the vectorized operation
-        self.k_cache[:, :, cache_indices] = k
-        self.v_cache[:, :, cache_indices] = v
+        # writing into a copy, because the caller can still hold the old tensors as a saved cache
+        self.k_cache = self.k_cache.index_copy(2, cache_indices, k)
+        self.v_cache = self.v_cache.index_copy(2, cache_indices, v)
 
         # Determining the sliding window size
         # Min of current sequence length and buffer size

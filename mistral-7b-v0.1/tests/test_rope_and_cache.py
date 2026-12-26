@@ -86,3 +86,31 @@ def test_token_outside_window_has_no_effect():
 
     assert torch.allclose(logits[:, -1], logits_changed[:, -1], atol=1e-5)
     assert not torch.allclose(logits[:, -2], logits_changed[:, -2], atol=1e-2)
+
+
+@torch.no_grad()
+def test_resumed_chat_uses_the_cache_it_is_given():
+    """Chat A continues correctly from its saved cache after chat B ran in between."""
+    model = tiny_mistral()
+    chat_a = torch.tensor([[1, 2, 3, 4, 5, 6, 7, 8]])
+    chat_b = torch.tensor([[9, 8, 7, 6, 5]])
+    full_logits, _ = model(chat_a)
+
+    _, cache_a = model(chat_a[:, :5])
+    model(chat_b)
+    logits, _ = model(chat_a[:, 5:], offset=5, past_key_values=cache_a)
+
+    assert torch.allclose(logits, full_logits[:, 5:], atol=1e-5)
+
+
+@torch.no_grad()
+def test_one_saved_cache_can_be_continued_twice():
+    """Continuing a saved prompt once leaves the saved cache as it was."""
+    model = tiny_mistral()
+    _, prompt_cache = model(torch.tensor([[1, 2, 3, 4, 5]]))
+    answer = torch.tensor([[6, 7, 8]])
+
+    first, _ = model(answer, offset=5, past_key_values=prompt_cache)
+    second, _ = model(answer, offset=5, past_key_values=prompt_cache)
+
+    assert torch.equal(first, second)

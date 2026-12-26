@@ -114,16 +114,10 @@ class GroupedQueryAttention(nn.Module):
         q = self.apply_rope(q, offset=offset).transpose(1, 2)
         k = self.apply_rope(k, offset=offset).transpose(1, 2)
 
-        # Initializing the cache from past_key_value if provided
+        # continuing from the cache that was passed, even if this layer still holds another one.
+        # that other one can belong to a different text
         if past_key_value is not None:
-            past_k, past_v = past_key_value
-            if (
-                self.kv_cache.k_cache is None
-                or self.kv_cache.k_cache.shape != past_k.shape
-                or self.kv_cache.k_cache.device != past_k.device
-            ):
-                self.kv_cache.k_cache = past_k
-                self.kv_cache.v_cache = past_v
+            self.kv_cache.k_cache, self.kv_cache.v_cache = past_key_value
 
         current_total_len = offset + seq_len
 
