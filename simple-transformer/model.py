@@ -1,3 +1,12 @@
+"""
+Multi-head attention and a padding mask, 2 building blocks from "Attention Is All You Need".
+
+This is not a full transformer. It has no positional encoding, feed-forward layer,
+layer norm or decoder.
+
+Run the tests from this folder with `python -m pytest test_multi_head_attention.py`.
+"""
+
 import torch
 import torch.nn as nn
 from typing import Optional
@@ -8,7 +17,7 @@ def create_padding_mask(input_ids: torch.Tensor, padding_idx: int = 0) -> torch.
     Creates a padding mask for multi-head attention based on input token IDs.
 
     The mask identifies positions in the sequence that correspond to padding tokens.
-    It's shaped for broadcasting compatibility with attention scores inside MHA.
+    Its shape lets it broadcast against the attention scores in MultiHeadAttention.
 
     Convention:
         - 1.0 : Represents a token that should be attended to (kept).
@@ -22,8 +31,7 @@ def create_padding_mask(input_ids: torch.Tensor, padding_idx: int = 0) -> torch.
 
     Returns:
         torch.Tensor: A float tensor representing the padding mask with shape
-            [batch_size, 1, 1, sequence_length]. Ready to be used in
-            MultiHeadAttention.
+            [batch_size, 1, 1, sequence_length].
     """
     mask = input_ids != padding_idx
     mask = mask.float()
@@ -36,7 +44,7 @@ def create_padding_mask(input_ids: torch.Tensor, padding_idx: int = 0) -> torch.
 
 class MultiHeadAttention(nn.Module):
     """
-    Multi-head attention from "Attention Is All You Need", used for both
+    Multi-head attention from "Attention Is All You Need". It works for both
     self-attention and cross-attention.
 
     Args:
@@ -134,8 +142,8 @@ class MultiHeadAttention(nn.Module):
 
         # [batch, seq_len, d_model] -> [batch, seq_len, num_heads, d_k] -> [batch, num_heads, seq_len, d_k]
         q = q.view(batch_size, query_seq_len, self.num_heads, self.d_k).transpose(1, 2)
-        # or I can also write: q.view(batch_size, -1, self.num_heads, self.d_k).transpose(1, 2)
-        # since -1 basically means 'please infer the remaining value'
+        # passing -1 instead of query_seq_len would also work here, since -1 basically
+        # means 'please infer the remaining value'
 
         k = k.view(batch_size, key_seq_len, self.num_heads, self.d_k).transpose(1, 2)
         v = v.view(batch_size, value_seq_len, self.num_heads, self.d_k).transpose(1, 2)
