@@ -2,8 +2,6 @@
 
 My attempt at implementing LLaMA2.
 
-The tests need `pytest` and run from this folder with `python -m pytest`.
-
 ## ToC
 - [Flow](./flow.md)
 - [Key Formulas and Concepts](#Key-Formulas-and-Concepts)
