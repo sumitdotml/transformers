@@ -18,7 +18,6 @@ def main():
 
     rope_module = RoPE(d_model=D_MODEL, max_seq_len=MAX_SEQ_LEN).to(DEVICE)
 
-    # --- Test 1: Identity at Position 0 ---
     print("\n--- Test 1: Identity at Position 0 (offset=0, seq_len=1) ---")
     input_pos0 = torch.tensor(
         [[[1.0, 2.0, 0.5, 0.8]]], dtype=torch.float32, device=DEVICE
@@ -26,17 +25,16 @@ def main():
     rotated_pos0 = rope_module(input_pos0, offset=0)
     print("Input at pos 0:\n", input_pos0)
     print("Rotated at pos 0:\n", rotated_pos0)
-    if torch.allclose(input_pos0, rotated_pos0, atol=1e-7):  # atol for float precision
+    if torch.allclose(input_pos0, rotated_pos0, atol=1e-7):
         print("SUCCESS: RoPE at pos 0 is an identity transformation.")
     else:
         print("FAILURE: RoPE at pos 0 is NOT an identity transformation.")
         print("Difference:\n", torch.abs(input_pos0 - rotated_pos0))
 
-    # --- Test 2: Different transformation at a different position ---
     print("\n--- Test 2: Transformation at Position 1 (offset=1, seq_len=1) ---")
     input_pos1 = torch.tensor(
         [[[1.0, 2.0, 0.5, 0.8]]], dtype=torch.float32, device=DEVICE
-    )  # Same input vector
+    )
     rotated_pos1 = rope_module(input_pos1, offset=1)
     print("Input at pos 1 (same as pos 0 input):\n", input_pos1)
     print("Rotated at pos 1:\n", rotated_pos1)
@@ -57,7 +55,6 @@ def main():
             "FAILURE: RoPE at pos 1 is THE SAME AS RoPE at pos 0 (unexpected for different positions)."
         )
 
-    # --- Test 3: Norm preservation ---
     print("\n--- Test 3: Norm Preservation ---")
     input_seq = torch.tensor(
         [[[1.0, 2.0, 3.0, 4.0], [5.0, 6.0, 7.0, 8.0], [-1.0, -2.0, 0.0, 1.0]]],
@@ -82,7 +79,6 @@ def main():
             torch.abs(norm_input_per_token - norm_rotated_per_token),
         )
 
-    # --- Test 4: Applying to a sequence and checking offset consistency ---
     print("\n--- Test 4: Sequence Application & Offset Consistency ---")
     seq_input_2tokens = torch.tensor(
         [[[1.0, 2.0, 3.0, 4.0], [5.0, 6.0, 7.0, 8.0]]],
@@ -92,13 +88,9 @@ def main():
     rotated_seq_offset0 = rope_module(seq_input_2tokens, offset=0)
     print("Original sequence:\n", seq_input_2tokens)
     print("Rotated sequence (offset 0):\n", rotated_seq_offset0)
-    expected_token1_rotated_from_seq = rotated_seq_offset0[
-        :, 1, :
-    ]  # Second token from full rotation
+    expected_token1_rotated_from_seq = rotated_seq_offset0[:, 1, :]
 
-    token1_original_isolated = seq_input_2tokens[
-        :, 1:2, :
-    ]  # Isolate original second token (B,1,D)
+    token1_original_isolated = seq_input_2tokens[:, 1:2, :]
     print(
         "Original second token (isolated for individual RoPE):\n",
         token1_original_isolated,
@@ -129,7 +121,6 @@ def main():
             ),
         )
 
-    # --- Test 5: RoPE on a known simple input and specific position (manual check) ---
     print(
         "\n--- Test 5: Known input at specific position (manual check for d_model=2) ---"
     )
@@ -138,18 +129,16 @@ def main():
         [[[1.0, 0.0]]], dtype=torch.float32, device=DEVICE
     )  # B=1, S=1, D=2
 
-    # Manual calculation for d_model=2, pos m=1 (offset=1)
-    # For d_model=2, d_half=1. theta_indices = [0]. theta_0 = 1.0 / (10000.0^((2*0)/2)) = 1.0.
-    # At pos m=1 (offset=1): angle = position_indices[1] * theta_0 = 1.0 * 1.0 = 1.0 radian.
+    # calculating by hand for d_model=2, where theta_0 = 1.0 / (10000.0^((2*0)/2)) = 1.0.
+    # at position 1 the angle is 1.0 * theta_0 = 1.0 radian
     m_theta = 1.0
     cos_m_theta = math.cos(m_theta)
     sin_m_theta = math.sin(m_theta)
 
-    # Input x = [x_even, x_odd] = [1.0, 0.0]
-    # x_even_prime = x_even * cos_m_theta - x_odd * sin_m_theta
-    # x_odd_prime  = x_odd * cos_m_theta + x_even * sin_m_theta
-    expected_x_even_prime = 1.0 * cos_m_theta - 0.0 * sin_m_theta  # = cos_m_theta
-    expected_x_odd_prime = 0.0 * cos_m_theta + 1.0 * sin_m_theta  # = sin_m_theta
+    # rotating [x_even, x_odd] = [1.0, 0.0] with x_even_prime = x_even * cos - x_odd * sin
+    # and x_odd_prime = x_odd * cos + x_even * sin
+    expected_x_even_prime = 1.0 * cos_m_theta - 0.0 * sin_m_theta
+    expected_x_odd_prime = 0.0 * cos_m_theta + 1.0 * sin_m_theta
     expected_output_d2 = torch.tensor(
         [[[expected_x_even_prime, expected_x_odd_prime]]],
         dtype=torch.float32,

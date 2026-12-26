@@ -35,7 +35,6 @@ def main():
 
     args = parser.parse_args()
 
-    # If no arguments provided, show help
     if not (
         args.all
         or args.rolling_buffer
