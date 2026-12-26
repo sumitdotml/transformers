@@ -2,7 +2,17 @@
 
 My attempt at implementing LLaMA2.
 
-The tests need `pytest` and run from this folder with `python -m pytest`.
+## Running it
+
+All commands run from this folder. The tests need `pytest`.
+
+```bash
+python -m pytest                    # all tests
+python -m generate                  # generates text with the full 7B config
+PYTHONPATH=$PWD jupyter lab         # practice notebooks, two of them import model.py
+```
+
+`generate` needs access to Meta's gated tokenizer on Hugging Face and about 27 GB of memory. I haven't loaded the real weights yet, so the model has random ones and the text it writes is nonsense.
 
 ## ToC
 - [Flow](./flow.md)
