@@ -1,3 +1,4 @@
+import pytest
 import torch
 from attention import GroupedQueryAttention
 from mistral import Mistral
@@ -60,3 +61,28 @@ def test_cached_pass_matches_full_pass():
     full_logits, _ = model(input_ids)
 
     assert torch.allclose(run_in_chunks(model, input_ids, 1), full_logits, atol=1e-5)
+
+
+@torch.no_grad()
+@pytest.mark.parametrize("chunk_len", [1, 3, 5])
+def test_prompt_longer_than_window_matches_cached_pass(chunk_len):
+    """A prompt longer than the window gives the same logits whole or in chunks."""
+    model = tiny_mistral()
+    input_ids = torch.tensor([[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]])
+    full_logits, _ = model(input_ids)
+
+    assert not full_logits.isnan().any()
+    chunked_logits = run_in_chunks(model, input_ids, chunk_len)
+    assert torch.allclose(chunked_logits, full_logits, atol=1e-5)
+
+
+@torch.no_grad()
+def test_token_outside_window_has_no_effect():
+    """With one block, the last token cannot see a token that left the window."""
+    model = tiny_mistral()
+    model.blocks = model.blocks[:1]
+    logits, _ = model(torch.tensor([[1, 2, 3, 4, 5, 6]]))
+    logits_changed, _ = model(torch.tensor([[1, 9, 3, 4, 5, 6]]))
+
+    assert torch.allclose(logits[:, -1], logits_changed[:, -1], atol=1e-5)
+    assert not torch.allclose(logits[:, -2], logits_changed[:, -2], atol=1e-2)

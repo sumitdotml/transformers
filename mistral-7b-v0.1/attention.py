@@ -127,8 +127,10 @@ class GroupedQueryAttention(nn.Module):
 
         current_total_len = offset + seq_len
 
-        # Updating the cache and getting the sliding window
-        k_window, v_window = self.kv_cache.update(k, v, current_total_len)
+        # joining before the update, because the cache keeps only the last sliding_window tokens.
+        # for tokens 0-4 and a window of 4 it keeps 1-4, so token 0 would have no key to attend to
+        k_window, v_window = self.kv_cache.join_past(k, v, current_total_len)
+        self.kv_cache.update(k, v, current_total_len)
 
         # GQA by repeating KV heads to match query heads
         if self.repeats > 1:
