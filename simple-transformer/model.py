@@ -67,7 +67,7 @@ class MultiHeadAttention(nn.Module):
     ):
         # [batch, q_seq_len, d_model] @ [batch, d_model, k_seq_len] -> [batch, q_seq_len, k_seq_len]
         # or in case of multihead:
-        # [batch, num_heads, q_seq_len, d_model] @ [batch, num_heads, d_model, k_seq_len] -> [batch, num_heads, q_seq_len, k_seq_len]
+        # [batch, num_heads, q_seq_len, d_k] @ [batch, num_heads, d_k, k_seq_len] -> [batch, num_heads, q_seq_len, k_seq_len]
         attn_scores = query @ key.transpose(-2, -1) / key.shape[-1] ** 0.5
 
         if mask is not None:
@@ -96,8 +96,8 @@ class MultiHeadAttention(nn.Module):
 
         # [batch, seq_len, d_model] -> [batch, seq_len, num_heads, d_k] -> [batch, num_heads, seq_len, d_k]
         q = q.view(batch_size, query_seq_len, self.num_heads, self.d_k).transpose(1, 2)
-        # or I can also write: q = q.view(batch, -1, self.num_heads, self.d_k) since
-        # -1 basically means 'please infer the remaining value'
+        # or I can also write: q.view(batch_size, -1, self.num_heads, self.d_k).transpose(1, 2)
+        # since -1 basically means 'please infer the remaining value'
 
         k = k.view(batch_size, key_seq_len, self.num_heads, self.d_k).transpose(1, 2)
         v = v.view(batch_size, value_seq_len, self.num_heads, self.d_k).transpose(1, 2)
