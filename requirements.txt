@@ -3,3 +3,4 @@ numpy
 ipykernel
 transformers
 matplotlib
+pytest
