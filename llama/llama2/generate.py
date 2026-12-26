@@ -33,6 +33,13 @@ def generate_text(
         # 5. generating tokens one by one using past_key_values cache
         print(f"Phase 2: Generating up to {max_new_tokens -1} more tokens...")
         for i in range(max_new_tokens - 1):
+            # checking before the forward pass, because the first new token can already be EOS
+            if next_token.item() == tokenizer.eos_token_id:
+                print(
+                    f"   EOS token ({tokenizer.eos_token_id}) detected. Stopping generation."
+                )
+                break
+
             print(f"--- Generating token {i+1}/{max_new_tokens -1} ---")
             # 1. creating attention mask for the new token (always visible)
             # we don't need complex attention mask for generation since we only process one token
@@ -55,13 +62,6 @@ def generate_text(
 
             # 4. adding to generated sequence
             generated_ids.append(next_token.item())
-
-            # 5. stopping if EOS token
-            if next_token.item() == tokenizer.eos_token_id:
-                print(
-                    f"   EOS token ({tokenizer.eos_token_id}) detected. Stopping generation."
-                )
-                break
         print(f"Token generation loop finished.")
 
     # 6. decoding and returning the generated text
